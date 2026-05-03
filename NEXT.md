@@ -155,3 +155,116 @@ curl -s localhost:8000/api/batches?limit=5 | jq '.items[0] | {batch_id, workflow
 - A1111 backend 물리적 제거 (v0.4.0): `sd_backend.py`, `generator.py`,
   `BackendRegistry` 의 a1111 entry, `/api/sd/catalog/*` 엔드포인트, `healthSd`
   api 메서드. 본 PR 머지 후 제거 PR 으로 분리.
+
+---
+
+## sprite/* 카테고리 빈 칸 — 단일 layout 변형 시리즈 (GGU-663 회고)
+
+**브랜치**: `feat/sprite-single-variants` (draft PR — 추적용)
+**근거**: DocGGumi `GGU-663 [FF v0 Spike] crop_berry` 사고 회고. 단일 픽셀
+*오브젝트* (캐릭터 아닌 작물·아이템·소품) + 알파 의뢰가 들어왔는데
+`sprite/*` 메인 라인업 7종 (`pixel_alpha`/`hires`/`rembg_alpha`/`stage1`/
+`full`/`v37_pixel`/`v37_full`) 이 *모두* `pose_grid 1x3` + ControlNet 강제라
+모두 *세 자세 캐릭터 시트* 가 생성됨. recommend top hit `sprite/pixel_alpha`
+(score 0.65) + `not_for_warnings: ["scene/background"]` 만 붙어서 Asset
+Relay 가 합리적으로 채택했지만, *카탈로그 자체에 갈 곳이 없는 게 진짜 결함*.
+
+**선행 PR**: `sincerity-skills#17` (스킬 가이드 보강 — "단일 오브젝트
+sprite/* 절대 금지" Pitfall 추가). 본 작업은 *카탈로그 빈 칸 자체* 를
+메우는 후속.
+
+### P0 — `sprite/pixel_item` 신규 변형
+
+캐릭터 아닌 단일 픽셀 오브젝트 (작물·아이템·소품·식물·음식·무기 단품) +
+알파. GGU-663 형제 5장 (crop_berry/crop_wheat/coin_gold 등) 의 정확한
+타겟. 작업:
+
+- ComfyUI 워크플로우 JSON 신규: `sprite/Sprite_PixelItem_V1_api.json`
+  - V36 Pro stage1 의 *ControlNet 미사용 + 단일 layout* 구조 베이스
+  - 알파 추출 단계 추가 (V38 의 WAS alpha 노드)
+  - 1024×1024 또는 768×768 (64×64 다운샘플 시 raw 데이터 풍부)
+- registry 등록 + `available: true`
+- `meta` 작성:
+  - `intent`: "Single pixel-art object/item asset (crop, item, prop) with
+    transparent BG, no character, no pose grid."
+  - `output_layout.kind: single`, `alpha: true`
+  - `use_cases`: 작물·아이템·코인·식물·음식·소품 등 비-캐릭터 단품
+  - `not_for`: "캐릭터 → sprite/pixel_alpha; 배경 → pixel_bg/*; 다중 포즈/시트
+    → sprite/pixel_alpha 또는 full"
+  - `prompt_template.base_positive`: "pixel art, single object, transparent
+    background, centered, sharp pixel edges, limited palette, no scenery,
+    no character, masterpiece, best quality"
+  - `prompt_template.base_negative`: 캐릭터 차단 — `1girl, 1boy, person,
+    character, multiple poses, 1x3 grid, character sheet, multiple objects`
+  - `tags`: `pixel-art transparent-bg single-item no-character no-character`
+- 회귀 테스트: `tests/test_workflow_endpoints.py` 에 catalog 노출 + recommend
+  매칭 케이스
+- 실 ComfyUI 호출로 berry bush 한 번 검증 (af workflow gen sprite/pixel_item
+  ff_v0_spike crop_berry --subject "small berry bush, red and blue berries,
+  green leaves" --bypass-approval --wait)
+
+### P1 — `sprite/single_pose` 신규 변형
+
+캐릭터 1장 + 알파, ControlNet 단일 stick figure (front/right/back/custom
+swap 가능). 1×3 강제로 못 풀던 단일 캐릭터 의뢰 해방. 작업:
+
+- ComfyUI 워크플로우 JSON 신규: `sprite/Sprite_SinglePose_V1_api.json`
+  - sprite/pixel_alpha 구조 베이스 — pose_image 만 단일 stick figure 로 swap
+  - `pose_grid_1x1_*.png` 신규 에셋 4종 (front/right/back/custom)
+  - 알파 추출 동일
+- registry 등록
+- `meta` 작성 — `output_layout.kind: single`, `alpha: true`,
+  `input_labels.pose_image.alternatives: [front, right, back, custom]`
+- `prompt_template`: pixel_alpha 의 base_positive 에서 "1x3 pose grid layout"
+  / "same character three poses" 제거, 단일 캐릭터 키워드만
+- 회귀 테스트 + 실 호출 검증
+
+### P0/P1 공통 — 기존 `sprite/*` 6종 not_for 보강
+
+`sprite/pixel_alpha` 외 (`hires`/`rembg_alpha`/`stage1`/`full`/`v37_pixel`/
+`v37_full`) 의 `meta.not_for` 에 추가:
+- `"single object/item/crop without character — use sprite/pixel_item"`
+- `"single character without pose sheet — use sprite/single_pose"`
+
+### P0/P1 공통 — recommend score 룰 보강
+
+`recommendations.py`:
+- query 에 `single` / `1장` / `crop` / `item` / `coin` / `소품` / `아이템`
+  키워드 → `pose_grid` layout 변형에 강한 negative score
+- query 에 `1girl` / `1boy` / `character` 없고 오브젝트 명사 (`berry`/
+  `bush`/`flower`/`tree`/`coin`/`gem`/`sword`/`shield`) 가 있으면
+  `pixel_item` 가산점
+- `not_for_warnings` 1개 이상이면 score 강제 페널티 (현재는 경고만)
+
+### P0/P1 공통 — CLI default candidates 4 → 8
+
+`cli/commands/workflow.py` + `server.py` 의 default candidates 를 4 → 8.
+sincerity-skills#17 의 SKILL 권장 (Pitfall #17) 과 정합. 단발 디자인 탐색은
+`--candidates 4` 명시로 가능.
+
+### P2 (보류 — 별도 spike)
+
+**`sprite/character_combo`** — IP-Adapter chain 으로 N장 single_pose 호출 +
+캐릭터 일관성 보강. 1×3 의 *상위 호환* 으로 4방향/8방향 시트 자유 조합 + 셀
+1개 실패 시 재생성 가능.
+
+P2 는 IP-Adapter ckpt 추가 + 효과 측정이 필요해 작업 분량이 큼. *별도
+spike PR* 로 진행:
+
+1. ComfyUI 에 IP-Adapter Plus + 의존 ckpt 설치
+2. `sprite/single_pose` + IP-Adapter chain 로 같은 캐릭터 4방향 생성
+3. 일관성 정량 평가 (의상/색조/비율 hash 거리 vs 1×3 baseline)
+4. 통과 시 `sprite/character_combo` 변형 + chain 호출 예제 + SKILL 문서화
+
+P2 는 P0/P1 머지 후 별도 브랜치 (`spike/ip-adapter-character-combo`) 에서
+시작. 본 NEXT 항목 그대로 옮김.
+
+### 진행 순서
+
+1. P0 (`sprite/pixel_item`) — 작업 분량 작음, GGU-663 즉시 해결
+2. P1 (`sprite/single_pose`) — 단일 캐릭터 의뢰 해방
+3. P0/P1 공통 (not_for 보강 + recommend 룰 + candidates default) — P0/P1
+   머지 직전 또는 후속 chore PR
+4. P2 — 별도 spike
+
+---
