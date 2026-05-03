@@ -677,6 +677,273 @@ function useAnalytics(namespace = 'app') {
   }, [namespace]);
 }
 
+// ─── Combobox ──────────────────────────────────────────────────────
+// 검색 가능한 단일/다중 셀렉트. 프로젝트 필터처럼 항목 수가 늘어나는
+// 데이터에 적합. options 는 [{ value, label, hint?, disabled? }] 형태.
+//
+// props:
+//   options          [{value,label,hint,disabled}]
+//   value            single: string | ''  /  multi: string[] (또는 Set)
+//   onChange(next)   single: string  /  multi: string[]
+//   multi            (boolean) 다중 선택 모드
+//   searchable       (boolean=true) 상단 검색 input
+//   placeholder      미선택 시 트리거 텍스트
+//   searchPlaceholder 검색 input placeholder
+//   allLabel         multi 전용. 빈 배열일 때 트리거에 보일 라벨 + 리스트 상단 pseudo-option (선택 시 [] 로 클리어)
+//   clearLabel       single 전용. value === '' 에 매핑되는 pseudo-option 라벨 ("— 전체 —" 같은)
+//   width            트리거/팝오버 width (기본 '100%')
+//   disabled
+//   testId           data-testid
+function Combobox({
+  options,
+  value,
+  onChange,
+  multi = false,
+  searchable = true,
+  placeholder = '— select —',
+  searchPlaceholder = '검색…',
+  allLabel,
+  clearLabel,
+  width = '100%',
+  disabled = false,
+  testId,
+}) {
+  const wrapRef = useRef(null);
+  const inputRef = useRef(null);
+  const listRef = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [highlight, setHighlight] = useState(0);
+
+  const valueArr = useMemo(() => {
+    if (!multi) return [];
+    if (value instanceof Set) return Array.from(value);
+    return Array.isArray(value) ? value : [];
+  }, [multi, value]);
+  const valueSet = useMemo(() => new Set(valueArr), [valueArr]);
+
+  const optMap = useMemo(() => {
+    const m = new Map();
+    (options || []).forEach((o) => m.set(o.value, o));
+    return m;
+  }, [options]);
+
+  const triggerText = useMemo(() => {
+    if (multi) {
+      if (!valueArr.length) return allLabel || placeholder;
+      if (valueArr.length === 1) {
+        const o = optMap.get(valueArr[0]);
+        return o ? o.label : valueArr[0];
+      }
+      return `${valueArr.length} selected`;
+    }
+    if (!value) return clearLabel || placeholder;
+    const o = optMap.get(value);
+    return o ? o.label : value;
+  }, [multi, valueArr, value, optMap, allLabel, placeholder, clearLabel]);
+
+  // pseudo-option 으로 "전체" / clear 를 list 상단에 노출.
+  const pseudo = useMemo(() => {
+    if (multi && allLabel) return { value: '__all__', label: allLabel, isPseudo: true };
+    if (!multi && clearLabel !== undefined) return { value: '', label: clearLabel, isPseudo: true };
+    return null;
+  }, [multi, allLabel, clearLabel]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = (options || []).filter((o) => {
+      if (!q) return true;
+      return (o.label || '').toLowerCase().includes(q)
+        || (o.value || '').toLowerCase().includes(q);
+    });
+    return pseudo && (!q || pseudo.label.toLowerCase().includes(q))
+      ? [pseudo, ...list]
+      : list;
+  }, [options, query, pseudo]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    function onDoc(e) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+    }
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) { setQuery(''); setHighlight(0); return; }
+    if (searchable && inputRef.current) inputRef.current.focus();
+  }, [open, searchable]);
+
+  useEffect(() => {
+    setHighlight((h) => Math.min(h, Math.max(0, filtered.length - 1)));
+  }, [filtered.length]);
+
+  function commit(opt) {
+    if (opt.isPseudo) {
+      if (multi) onChange?.([]);
+      else { onChange?.(''); setOpen(false); }
+      return;
+    }
+    if (multi) {
+      const next = new Set(valueArr);
+      if (next.has(opt.value)) next.delete(opt.value); else next.add(opt.value);
+      onChange?.(Array.from(next));
+    } else {
+      onChange?.(opt.value);
+      setOpen(false);
+    }
+  }
+
+  function onKeyDown(e) {
+    if (!open) {
+      if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === ' ') {
+        e.preventDefault(); setOpen(true);
+      }
+      return;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); setOpen(false); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setHighlight((h) => Math.min(filtered.length - 1, h + 1)); return; }
+    if (e.key === 'ArrowUp')   { e.preventDefault(); setHighlight((h) => Math.max(0, h - 1)); return; }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const opt = filtered[highlight];
+      if (opt && !opt.disabled) commit(opt);
+    }
+  }
+
+  useEffect(() => {
+    if (!open || !listRef.current) return;
+    const el = listRef.current.querySelector(`[data-idx="${highlight}"]`);
+    if (el) el.scrollIntoView({ block: 'nearest' });
+  }, [highlight, open]);
+
+  return (
+    <div ref={wrapRef} className="combo" style={{ position: 'relative', width }}>
+      <button
+        type="button"
+        className="combo-trigger"
+        disabled={disabled}
+        data-testid={testId}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => !disabled && setOpen((v) => !v)}
+        onKeyDown={onKeyDown}
+        style={{
+          width: '100%',
+          display: 'flex', alignItems: 'center', gap: 8,
+          padding: '6px 10px',
+          background: 'var(--bg-input)',
+          border: '1px solid var(--border-strong)',
+          borderRadius: 6,
+          color: (multi ? !valueArr.length : !value) ? 'var(--text-muted)' : 'var(--text-primary)',
+          fontSize: 13,
+          textAlign: 'left',
+          cursor: disabled ? 'not-allowed' : 'pointer',
+          opacity: disabled ? 0.6 : 1,
+        }}
+      >
+        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {triggerText}
+        </span>
+        {multi && valueArr.length > 0 && (
+          <span style={{
+            fontSize: 11, padding: '1px 6px', borderRadius: 10,
+            background: 'var(--bg-elev-3)', color: 'var(--text-secondary)',
+          }}>{valueArr.length}</span>
+        )}
+        <span aria-hidden="true" style={{ color: 'var(--text-muted)', fontSize: 10 }}>▾</span>
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable={multi}
+          style={{
+            position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0,
+            background: 'var(--bg-elev-2)',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 6,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.35)',
+            zIndex: 30,
+            display: 'flex', flexDirection: 'column',
+            maxHeight: 320,
+            minWidth: 200,
+          }}
+        >
+          {searchable && (
+            <div style={{ padding: 6, borderBottom: '1px solid var(--border-subtle)' }}>
+              <input
+                ref={inputRef}
+                type="text"
+                className="input"
+                value={query}
+                onChange={(e) => { setQuery(e.target.value); setHighlight(0); }}
+                onKeyDown={onKeyDown}
+                placeholder={searchPlaceholder}
+                style={{ width: '100%', fontSize: 12, padding: '4px 8px' }}
+              />
+            </div>
+          )}
+          <div ref={listRef} style={{ overflowY: 'auto', flex: 1, padding: 4 }}>
+            {filtered.length === 0 && (
+              <div style={{
+                padding: '10px 12px', fontSize: 12, color: 'var(--text-faint)',
+                textAlign: 'center',
+              }}>일치하는 항목 없음</div>
+            )}
+            {filtered.map((opt, idx) => {
+              const selected = opt.isPseudo
+                ? (multi ? valueArr.length === 0 : value === (opt.value || ''))
+                : (multi ? valueSet.has(opt.value) : value === opt.value);
+              const isHighlight = idx === highlight;
+              return (
+                <div
+                  key={(opt.isPseudo ? '__p_' : '') + opt.value}
+                  role="option"
+                  aria-selected={selected}
+                  data-idx={idx}
+                  onMouseEnter={() => setHighlight(idx)}
+                  onClick={() => !opt.disabled && commit(opt)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 8,
+                    padding: '6px 8px',
+                    borderRadius: 4,
+                    cursor: opt.disabled ? 'not-allowed' : 'pointer',
+                    background: isHighlight ? 'var(--bg-elev-3)' : 'transparent',
+                    color: opt.disabled ? 'var(--text-faint)' : 'var(--text-primary)',
+                    opacity: opt.disabled ? 0.55 : 1,
+                    fontSize: 13,
+                  }}
+                >
+                  <span aria-hidden="true" style={{
+                    width: 14, display: 'inline-flex', justifyContent: 'center',
+                    color: selected ? 'var(--accent-approve)' : 'var(--text-faint)',
+                    fontSize: 12,
+                  }}>
+                    {multi ? (selected ? '☑' : '☐') : (selected ? '●' : '○')}
+                  </span>
+                  <span style={{
+                    flex: 1, minWidth: 0,
+                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    fontStyle: opt.isPseudo ? 'italic' : 'normal',
+                    color: opt.isPseudo ? 'var(--text-secondary)' : undefined,
+                  }}>
+                    {opt.label}
+                  </span>
+                  {opt.hint && (
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{opt.hint}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 Object.assign(window, {
   useAsync,
   useInterval,
@@ -692,6 +959,7 @@ Object.assign(window, {
   Skeleton,
   Thumb,
   Dialog,
+  Combobox,
   PageInfo,
   PageToolbar,
 });

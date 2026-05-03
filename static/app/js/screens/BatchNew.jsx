@@ -286,11 +286,20 @@ function BatchNew() {
               <span>project</span>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 {projects.data?.items?.length ? (
-                  <select className="input" value={project} onChange={(e) => setProject(e.target.value)} style={{ flex: 1 }}>
-                    {projects.data.items.map((p) => (
-                      <option key={p.slug} value={p.slug}>{p.display_name || p.slug}</option>
-                    ))}
-                  </select>
+                  <div style={{ flex: 1 }}>
+                    <window.Combobox
+                      options={projects.data.items.map((p) => ({
+                        value: p.slug,
+                        label: p.display_name || p.slug,
+                        hint: p.archived_at ? '⊘' : undefined,
+                      }))}
+                      value={project}
+                      onChange={setProject}
+                      placeholder="프로젝트 선택"
+                      searchPlaceholder="검색…"
+                      testId="picker-project"
+                    />
+                  </div>
                 ) : (
                   <input className="input" value={project} onChange={(e) => setProject(e.target.value)} style={{ flex: 1 }}/>
                 )}

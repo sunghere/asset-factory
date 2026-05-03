@@ -274,114 +274,197 @@ function PurgeModal({ project, onClose, onPurged }) {
   );
 }
 
+function StatCell({ value, label }) {
+  const empty = !value || value === 0;
+  return (
+    <div
+      style={{
+        display: 'flex', flexDirection: 'column', gap: 2,
+        padding: '6px 12px', minWidth: 78,
+        background: 'var(--bg-elev-2)',
+        border: '1px solid var(--border-subtle)',
+        borderRadius: 6,
+      }}
+    >
+      <span style={{
+        fontFamily: 'var(--font-mono)', fontSize: 14, fontWeight: 600,
+        color: empty ? 'var(--text-faint)' : 'var(--text-primary)',
+        lineHeight: 1.1,
+      }}>
+        {empty ? '—' : (value >= 1000 ? `${(value / 1000).toFixed(1)}k` : value)}
+      </span>
+      <span style={{
+        fontSize: 10, letterSpacing: '0.06em', textTransform: 'uppercase',
+        color: 'var(--text-muted)',
+      }}>{label}</span>
+    </div>
+  );
+}
+
 function ProjectRow({ project, onArchive, onUnarchive, onPurge, onRetryPurge }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const archived = !!project.archived_at;
   const purging = project.purge_status === 'purging';
+  const hasActive = (project.active_task_count || 0) > 0;
+
+  const railColor = purging
+    ? 'var(--accent-warning)'
+    : hasActive
+      ? 'var(--accent-pick)'
+      : archived
+        ? 'transparent'
+        : 'var(--border-strong)';
+
   return (
     <div
       role="listitem"
+      className={`project-row${archived ? ' archived' : ''}${purging ? ' purging' : ''}`}
       style={{
+        position: 'relative',
         display: 'flex',
-        alignItems: 'center',
-        gap: 16,
-        padding: '12px 16px',
+        alignItems: 'flex-start',
+        gap: 14,
+        padding: '14px 16px 14px 19px',
         background: 'var(--bg-elev-1)',
         border: '1px solid var(--border-subtle)',
-        borderRadius: 8,
-        marginBottom: 8,
-        opacity: archived ? 0.7 : 1,
+        borderRadius: 10,
+        marginBottom: 10,
       }}
     >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+      <span
+        className={purging ? 'rail-purging' : ''}
+        aria-hidden="true"
+        style={{
+          position: 'absolute', left: 0, top: 10, bottom: 10, width: 3,
+          background: railColor, borderRadius: 2,
+        }}
+      />
+
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <span style={{
-            fontFamily: 'var(--font-mono)', fontSize: 13, color: 'var(--text-primary)',
-          }}>{project.slug}</span>
+            fontSize: 17, fontWeight: 600, lineHeight: 1.2,
+            color: archived ? 'var(--text-secondary)' : 'var(--text-primary)',
+          }}>
+            {project.display_name || project.slug}
+          </span>
+          {hasActive && !purging && !archived && (
+            <window.Link
+              to={`/batches?project=${encodeURIComponent(project.slug)}&status=processing`}
+              title={`${project.active_task_count} 진행중 — Batches 화면으로 점프`}
+              style={{
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+                fontSize: 12, color: 'var(--accent-pick)',
+                textDecoration: 'none',
+              }}
+            >
+              <span className="pulse-dot" aria-hidden="true" />
+              <span style={{ borderBottom: '1px dashed currentColor' }}>
+                {project.active_task_count} running
+              </span>
+              <span aria-hidden="true" style={{ fontSize: 10 }}>↗</span>
+            </window.Link>
+          )}
           {archived && !purging && (
             <span className="chip chip-small" style={{ color: 'var(--text-muted)' }}>⊘ archived</span>
           )}
           {purging && (
-            <span className="chip chip-small" style={{ color: 'var(--accent-approve)' }}>⏳ purging</span>
+            <span className="chip chip-small" style={{ color: 'var(--accent-warning)' }}>⏳ purging</span>
           )}
         </div>
-        <div style={{ fontSize: 16, color: 'var(--text-primary)', marginTop: 2 }}>
-          {project.display_name || project.slug}
+
+        <div style={{
+          display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0,
+          fontSize: 12, color: 'var(--text-muted)',
+        }}>
+          <span style={{
+            fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexShrink: 0,
+          }}>{project.slug}</span>
+          {project.description && (
+            <>
+              <span style={{ color: 'var(--text-faint)', flexShrink: 0 }}>·</span>
+              <span style={{
+                color: 'var(--text-secondary)',
+                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                maxWidth: 380,
+              }}>{project.description}</span>
+            </>
+          )}
         </div>
-        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
-          {project.asset_count} assets
-          <span style={{ color: 'var(--text-faint)' }}> · </span>
-          {project.batch_count} batches
-          <span style={{ color: 'var(--text-faint)' }}> · </span>
-          {project.candidate_count} candidates
+
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <StatCell value={project.asset_count} label="assets" />
+          <StatCell value={project.batch_count} label="batches" />
+          <StatCell value={project.candidate_count} label="candid." />
         </div>
-        {project.active_task_count > 0 && (
-          <div style={{ fontSize: 12, color: 'var(--accent-pick, var(--accent-approve))', marginTop: 4 }}>
-            ⊙ {project.active_task_count} active task{project.active_task_count > 1 ? 's' : ''}
-          </div>
-        )}
       </div>
-      <div style={{ fontSize: 12, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-        {_relativeTime(project.last_active_at || project.created_at)}
-      </div>
-      <div style={{ position: 'relative', minWidth: 44, minHeight: 44 }}>
-        <button
-          type="button"
-          className="btn ghost"
-          onClick={() => setMenuOpen((v) => !v)}
-          aria-label="actions"
-          style={{ padding: '8px 12px' }}
-        >⋯</button>
-        {menuOpen && (
-          <div
-            role="menu"
-            style={{
-              position: 'absolute',
-              right: 0,
-              top: '100%',
-              background: 'var(--bg-elev-2)',
-              border: '1px solid var(--border-subtle)',
-              borderRadius: 6,
-              padding: 4,
-              zIndex: 10,
-              minWidth: 140,
-            }}
-            onMouseLeave={() => setMenuOpen(false)}
-          >
-            {!archived && !purging && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => { setMenuOpen(false); onArchive(project); }}
-                style={{ width: '100%', justifyContent: 'flex-start' }}
-              >Archive</button>
-            )}
-            {archived && !purging && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => { setMenuOpen(false); onUnarchive(project); }}
-                style={{ width: '100%', justifyContent: 'flex-start' }}
-              >Unarchive</button>
-            )}
-            {archived && !purging && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => { setMenuOpen(false); onPurge(project); }}
-                style={{ width: '100%', justifyContent: 'flex-start', color: 'var(--accent-reject)' }}
-              >Purge…</button>
-            )}
-            {purging && (
-              <button
-                type="button"
-                className="btn ghost"
-                onClick={() => { setMenuOpen(false); onRetryPurge(project); }}
-                style={{ width: '100%', justifyContent: 'flex-start' }}
-              >Retry purge</button>
-            )}
-          </div>
-        )}
+
+      <div style={{
+        display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6,
+        minWidth: 60,
+      }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+          {_relativeTime(project.last_active_at || project.created_at) || '—'}
+        </span>
+        <div style={{ position: 'relative' }}>
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="actions"
+            style={{ padding: '8px 12px', minWidth: 44, minHeight: 44, opacity: menuOpen ? 1 : 0.55 }}
+          >⋯</button>
+          {menuOpen && (
+            <div
+              role="menu"
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: '100%',
+                background: 'var(--bg-elev-2)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 6,
+                padding: 4,
+                zIndex: 10,
+                minWidth: 140,
+              }}
+              onMouseLeave={() => setMenuOpen(false)}
+            >
+              {!archived && !purging && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => { setMenuOpen(false); onArchive(project); }}
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                >Archive</button>
+              )}
+              {archived && !purging && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => { setMenuOpen(false); onUnarchive(project); }}
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                >Unarchive</button>
+              )}
+              {archived && !purging && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => { setMenuOpen(false); onPurge(project); }}
+                  style={{ width: '100%', justifyContent: 'flex-start', color: 'var(--accent-reject)' }}
+                >Purge…</button>
+              )}
+              {purging && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => { setMenuOpen(false); onRetryPurge(project); }}
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                >Retry purge</button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -462,35 +545,31 @@ function Projects() {
 
   return (
     <div style={{ padding: '20px 28px', maxWidth: 960, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 18 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>Projects</h1>
-        <div style={{ flex: 1 }}/>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => setNewOpen(true)}
-          data-testid="new-project-btn"
-          style={{
-            background: 'var(--bg-elev-2)',
-            border: '1px solid var(--border-strong)',
-          }}
-        >+ New Project</button>
-      </div>
       <div style={{
-        display: 'flex', alignItems: 'center', gap: 16, fontSize: 12,
-        color: 'var(--text-muted)', marginBottom: 14,
+        display: 'flex', alignItems: 'baseline', gap: 16, flexWrap: 'wrap',
+        paddingBottom: 14, marginBottom: 18,
+        borderBottom: '1px solid var(--border-subtle)',
       }}>
-        <span>{counts.active} active</span>
-        <span style={{ color: 'var(--text-faint)' }}>·</span>
-        <span>{counts.archived} archived</span>
-        {counts.purging > 0 && (
-          <>
-            <span style={{ color: 'var(--text-faint)' }}>·</span>
-            <span style={{ color: 'var(--accent-approve)' }}>{counts.purging} purging</span>
-          </>
-        )}
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 600, lineHeight: 1.2 }}>Projects</h1>
+        <div style={{
+          display: 'inline-flex', alignItems: 'baseline', gap: 8,
+          fontSize: 12, color: 'var(--text-muted)',
+        }}>
+          <span>{counts.active} active</span>
+          <span style={{ color: 'var(--text-faint)' }}>·</span>
+          <span>{counts.archived} archived</span>
+          {counts.purging > 0 && (
+            <>
+              <span style={{ color: 'var(--text-faint)' }}>·</span>
+              <span style={{ color: 'var(--accent-warning)' }}>{counts.purging} purging</span>
+            </>
+          )}
+        </div>
         <div style={{ flex: 1 }}/>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <label style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6,
+          fontSize: 12, color: 'var(--text-secondary)',
+        }}>
           <input
             type="checkbox"
             checked={showArchived}
@@ -498,6 +577,16 @@ function Projects() {
           />
           Show archived
         </label>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setNewOpen(true)}
+          data-testid="new-project-btn"
+          style={{
+            background: 'var(--bg-elev-3)',
+            border: '1px solid var(--border-strong)',
+          }}
+        >+ New Project</button>
       </div>
       <div role="list">
         {projects.loading && <div style={{ color: 'var(--text-faint)' }}>Loading…</div>}
