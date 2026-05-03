@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, request as pwRequest } from '@playwright/test';
 
 /**
  * Critical user flow coverage (design doc §"User Journey Storyboards"):
@@ -9,9 +9,32 @@ import { expect, test } from '@playwright/test';
  *
  * 각 spec 은 unique slug 를 써서 다른 spec 과 충돌하지 않는다 (timestamp 접
  * 미사). dev server 가 같은 DB 를 공유하므로 isolation 은 slug 명으로만.
+ *
+ * afterAll teardown: e2e-* slug 잔여물을 직접 archive→purge 로 정리 — local
+ * dev DB 에 누적되지 않게. 실패 케이스에도 동작하도록 best-effort.
  */
 
 const ts = () => Date.now().toString(36);
+
+test.afterAll(async () => {
+  const ctx = await pwRequest.newContext({ baseURL: 'http://127.0.0.1:8000' });
+  try {
+    const r = await ctx.get('/api/projects?include_archived=true');
+    if (!r.ok()) return;
+    const { items } = await r.json();
+    for (const p of items as Array<{ slug: string; archived_at: string | null }>) {
+      if (!p.slug.startsWith('e2e-')) continue;
+      try {
+        if (!p.archived_at) await ctx.post(`/api/projects/${p.slug}/archive`);
+        await ctx.post(`/api/projects/${p.slug}/purge?confirm=true`);
+      } catch {
+        // best-effort — leftover 가 다음 run 에서도 cleanup.
+      }
+    }
+  } finally {
+    await ctx.dispose();
+  }
+});
 
 test('flow 1 — 신규 사용자 첫 batch (picker → +New 모달 → 자동 선택)', async ({ page }) => {
   const slug = `e2e-flow1-${ts()}`;
@@ -88,10 +111,13 @@ test('flow 3 — archive → purge dry-run → confirm → DB 부재', async ({ 
   await confirmInput.fill(slug);
   await page.getByRole('button', { name: 'Permanently delete' }).click();
 
-  // backend 가 DB 에서 제거됐는지 직접 확인 (read-after-write).
-  await page.waitForTimeout(500);
-  const r = await request.get(`/api/projects/${slug}`);
-  expect(r.status()).toBe(404);
+  // backend 가 DB 에서 제거됐는지 — 고정 timeout 대신 polling (subagent #9).
+  await expect
+    .poll(async () => (await request.get(`/api/projects/${slug}`)).status(), {
+      timeout: 5000,
+      intervals: [200, 400, 800],
+    })
+    .toBe(404);
 });
 
 test('flow 4 — archive 후 /assets 에서 read 정상', async ({ page }) => {

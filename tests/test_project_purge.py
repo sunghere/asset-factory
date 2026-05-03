@@ -249,6 +249,42 @@ def test_purge_retry_404_when_not_in_purging(isolated) -> None:
     assert r.json()["detail"]["error"] == "not_in_purging_state"
 
 
+def test_concurrent_purge_returns_already_in_progress(isolated) -> None:
+    """N4: purge_status='purging' 인 동안 두 번째 confirm 은 409
+    purge_already_in_progress (review nit — 동시 confirm race)."""
+    db, tmp = isolated
+    asyncio.run(db.upsert_project_idempotent("twice-confirm"))
+    asyncio.run(db.archive_project("twice-confirm"))
+    asyncio.run(db.set_project_purge_status("twice-confirm", "purging"))
+    with TestClient(server.app) as client:
+        r = client.post("/api/projects/twice-confirm/purge?confirm=true")
+    assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "purge_already_in_progress"
+
+
+def test_files_failed_keeps_purge_state_and_row(isolated, monkeypatch) -> None:
+    """N4: shutil.rmtree 실패 시 purge_status='purging' + projects row 보존
+    되어야 retry 가능 (state-leak gap)."""
+    db, tmp = isolated
+    _seed_project_with_files(db, tmp, "fragile", archived=True)
+
+    # rmtree 가 항상 실패하도록 monkeypatch.
+    def _failing_rmtree(*args, **kwargs):  # noqa: ANN001
+        raise OSError("simulated rmtree failure")
+
+    monkeypatch.setattr(server.shutil, "rmtree", _failing_rmtree)
+    with TestClient(server.app) as client:
+        r = client.post("/api/projects/fragile/purge?confirm=true")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["files_failed"] is True
+    assert body["project_removed"] is False
+    # 상태 보존: row 잔존 + purge_status='purging' → retry 가능.
+    proj = asyncio.run(db.get_project("fragile"))
+    assert proj is not None
+    assert proj["purge_status"] == "purging"
+
+
 def test_purge_retry_completes_when_disk_clean(isolated) -> None:
     """purge_status='purging' 인 project (디스크 부재) 의 retry 가 row 제거."""
     db, tmp = isolated

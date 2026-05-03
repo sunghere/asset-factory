@@ -2394,9 +2394,31 @@ async def list_projects(include_archived: bool = Query(default=True)) -> dict[st
 
     v0.3 부터 spec-file 기반 동작은 deprecate. ``include_archived=false`` 시
     archived/purging 제외. 응답 shape 는 ``_project_to_response`` 의 키 셋.
+
+    N+1 회피 — counts 는 ``project_counts_bulk`` 한 번 호출 (3 query) 로
+    모든 slug 의 카운트를 채우고 그 결과를 row 와 결합 (Copilot review).
     """
     rows = await db.list_projects(include_archived=include_archived)
-    items = [await _project_to_response(row) for row in rows]
+    slugs = [row["slug"] for row in rows]
+    counts_map = await db.project_counts_bulk(slugs)
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        c = counts_map.get(row["slug"], {})
+        items.append(
+            {
+                "slug": row["slug"],
+                "display_name": row["display_name"],
+                "description": row.get("description"),
+                "created_at": row["created_at"],
+                "archived_at": row.get("archived_at"),
+                "purge_status": row.get("purge_status"),
+                "asset_count": c.get("asset_count", 0),
+                "batch_count": c.get("batch_count", 0),
+                "candidate_count": c.get("candidate_count", 0),
+                "active_task_count": c.get("active_task_count", 0),
+                "last_active_at": c.get("last_active_at"),
+            }
+        )
     return {"items": items}
 
 

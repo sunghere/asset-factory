@@ -69,10 +69,13 @@ def _seed_legacy_rows(db_path: Path, projects: list[str]) -> None:
 
 
 def test_slug_validation_rules() -> None:
-    """SLUG_REGEX + reserved + default-project 예외."""
+    """SLUG_REGEX + reserved + default-project 예외 + boundary positives."""
     assert is_valid_project_slug("wooridul-factory")
     assert is_valid_project_slug("ab")
     assert is_valid_project_slug("p1-2-3")
+    # Boundary positives (review nit) — min 2자, max 40자 가 통과해야 한다.
+    assert is_valid_project_slug("p1")  # 2자 정확히 (min)
+    assert is_valid_project_slug("a" + "b" * 39)  # 40자 정확히 (max)
     # default-project: reserved 'default' prefix 와 별개로 명시 허용 (마이그레이션 호환).
     assert is_valid_project_slug(DEFAULT_PROJECT_SLUG)
     # 위반 케이스.

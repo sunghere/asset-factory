@@ -416,8 +416,13 @@ class Database:
     async def upsert_project_idempotent(self, slug: str) -> bool:
         """Auto-create 게이트: slug 가 검증 통과 + projects 에 없으면 INSERT.
 
-        호출자가 ``is_valid_project_slug(slug)`` 를 이미 보장한 상태에서 호출한다
-        (서버 layer 의 ``ensure_project_writable`` Depends 가 책임).
+        호출자가 ``is_valid_project_slug(slug)`` 를 이미 보장한 상태에서 호출
+        한다 (서버 layer 의 ``ensure_project_writable`` 가 책임).
+
+        Race: ``INSERT OR IGNORE`` 가 SQLite UNIQUE PRIMARY KEY 제약 위에서
+        atomic 으로 동작하므로 두 클라이언트가 동시에 같은 신규 slug 를 호출해
+        도 둘 다 안전 (한 쪽 rowcount=1, 다른 쪽 rowcount=0). 별도 ``BEGIN
+        IMMEDIATE`` 는 추가 안전성을 주지 않아 제거 (review nit).
 
         Returns
         -------
@@ -425,9 +430,6 @@ class Database:
             INSERT 가 실제로 일어나면 True, 이미 존재하면 False.
         """
         async with aiosqlite.connect(self.db_path) as conn:
-            # BEGIN IMMEDIATE — Race: 동시 enqueue 두 클라이언트가 같은 신규 slug 를 보내도
-            # SQLite UNIQUE PRIMARY KEY + INSERT OR IGNORE 로 안전. design doc Q4.
-            await conn.execute("BEGIN IMMEDIATE")
             cursor = await conn.execute(
                 "INSERT OR IGNORE INTO projects(slug, display_name, created_at) VALUES (?, ?, ?)",
                 (slug, slug, utc_now()),
@@ -621,6 +623,64 @@ class Database:
             "active_task_count": active_task_count,
             "last_active_at": last_active_at,
         }
+
+    async def project_counts_bulk(
+        self, slugs: list[str]
+    ) -> dict[str, dict[str, Any]]:
+        """N+1 회피 — 한 번의 GROUP BY 쿼리 묶음으로 모든 slug 의 카운트.
+
+        list_projects 가 N project × 6 query 패턴이었던 걸 (Copilot review)
+        3 query 로 압축. 누락 slug 는 0/None 으로 채워 caller 가 동일하게 사용.
+        """
+        empty: dict[str, Any] = {
+            "asset_count": 0,
+            "batch_count": 0,
+            "task_count": 0,
+            "candidate_count": 0,
+            "active_task_count": 0,
+            "last_active_at": None,
+        }
+        if not slugs:
+            return {}
+        result: dict[str, dict[str, Any]] = {s: dict(empty) for s in slugs}
+        placeholders = ",".join("?" * len(slugs))
+        async with aiosqlite.connect(self.db_path) as conn:
+            conn.row_factory = aiosqlite.Row
+            cursor = await conn.execute(
+                f"SELECT project, COUNT(*) AS n FROM assets "
+                f"WHERE project IN ({placeholders}) GROUP BY project",
+                slugs,
+            )
+            async for row in cursor:
+                if row["project"] in result:
+                    result[row["project"]]["asset_count"] = row["n"]
+            cursor = await conn.execute(
+                f"SELECT project, COUNT(*) AS task_n, "
+                f"  COUNT(DISTINCT CASE WHEN batch_id IS NOT NULL THEN batch_id END) AS batch_n, "
+                f"  SUM(CASE WHEN status IN ('queued','processing') THEN 1 ELSE 0 END) AS active_n, "
+                f"  MAX(created_at) AS last_at "
+                f"FROM generation_tasks WHERE project IN ({placeholders}) GROUP BY project",
+                slugs,
+            )
+            async for row in cursor:
+                if row["project"] in result:
+                    result[row["project"]].update(
+                        {
+                            "task_count": row["task_n"] or 0,
+                            "batch_count": row["batch_n"] or 0,
+                            "active_task_count": row["active_n"] or 0,
+                            "last_active_at": row["last_at"],
+                        }
+                    )
+            cursor = await conn.execute(
+                f"SELECT project, COUNT(*) AS n FROM asset_candidates "
+                f"WHERE project IN ({placeholders}) GROUP BY project",
+                slugs,
+            )
+            async for row in cursor:
+                if row["project"] in result:
+                    result[row["project"]]["candidate_count"] = row["n"]
+        return result
 
     async def cascade_delete_project_data(self, slug: str) -> dict[str, int]:
         """purge confirm 시 DB 삭제 (단일 트랜잭션). file unlink 는 호출자 (server) 책임.
