@@ -2459,7 +2459,12 @@ async def archive_project(slug: str) -> dict[str, Any]:
             detail={"error": "project_being_purged", "slug": slug},
         )
     archived = await db.archive_project(slug)
-    assert archived is not None
+    if archived is None:
+        # race: get_project ↔ archive_project 사이에 purge 시작.
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "project_being_purged", "slug": slug},
+        )
     return await _project_to_response(archived)
 
 
@@ -2475,7 +2480,11 @@ async def unarchive_project(slug: str) -> dict[str, Any]:
             detail={"error": "project_being_purged", "slug": slug},
         )
     unarchived = await db.unarchive_project(slug)
-    assert unarchived is not None
+    if unarchived is None:
+        raise HTTPException(
+            status_code=409,
+            detail={"error": "project_being_purged", "slug": slug},
+        )
     return await _project_to_response(unarchived)
 
 
@@ -2505,8 +2514,15 @@ def _disk_usage_for_slug(slug: str) -> tuple[int, int]:
                 try:
                     bytes_total += p.stat().st_size
                 except OSError:
+                    # stat 실패는 race / 권한 / broken symlink 등 — file count
+                    # 에는 잡혀 있으니 byte 만 누적 skip 하고 계속.
                     pass
     return files, bytes_total
+
+
+def _strip_crlf(value: str) -> str:
+    """log 출력 직전 user-controlled 값에서 CRLF 제거 (AGENTS.md §1)."""
+    return value.replace("\r", "").replace("\n", "")
 
 
 @app.post("/api/projects/{slug}/purge", dependencies=[Depends(require_api_key)])
@@ -2543,9 +2559,13 @@ async def purge_project(
 
     counts = await db.project_counts(slug)
     files_count, bytes_count = _disk_usage_for_slug(slug)
+    # ``tasks`` 는 generation_tasks 의 raw rowcount — design doc 의 "actual
+    # DELETE 결과" 와 의미 일치 (Codex T5). UI 의 batch 단위 표시는 별도로
+    # ``batches`` 키로 노출 (/api/projects/{slug} 의 batch_count 와 동일).
     will_delete = {
         "assets": counts["asset_count"],
-        "tasks": counts["batch_count"],  # batch 단위 카운트는 UI 친화 표시용
+        "batches": counts["batch_count"],
+        "tasks": counts["task_count"],
         "candidates": counts["candidate_count"],
         "files": files_count,
         "bytes": bytes_count,
@@ -2581,21 +2601,31 @@ async def purge_project(
 
     # 3) disk best-effort. AGENTS.md §8 — DB 가 진실, 파일은 best-effort.
     files_failed = False
+    data_root = DATA_DIR.resolve()
     for d in purge_target_dirs(slug):
-        # path traversal 방어 redundancy.
-        if _safe_segment(slug) != slug.replace("/", "_").replace("\\", "_").replace("..", "_"):
-            # 이미 safe 하지만 redundancy.
-            pass
         try:
+            # path traversal 방어 redundancy (design doc §"보안 / 안전장치"):
+            # is_valid_project_slug 가 위쪽 진입점에서 이미 검증했지만, rmtree
+            # 직전에 resolved path 가 DATA_DIR 하위인지 다시 확인. symlink /
+            # ".." / 임의 절대경로가 _safe_segment 를 우회한 케이스도 차단.
+            resolved = d.resolve()
+            if data_root != resolved and data_root not in resolved.parents:
+                logging.getLogger(__name__).warning(
+                    "PURGE_PATH_REJECTED: project=%s resolved=%s outside DATA_DIR",
+                    _strip_crlf(slug),
+                    _strip_crlf(str(resolved)),
+                )
+                files_failed = True
+                continue
             if d.is_dir():
                 shutil.rmtree(d, ignore_errors=False)
         except OSError as exc:
             files_failed = True
             logging.getLogger(__name__).warning(
                 "PURGE_FILE_FAILED: project=%s dir=%s err=%s",
-                slug,
-                d,
-                str(exc).replace("\r", "").replace("\n", ""),
+                _strip_crlf(slug),
+                _strip_crlf(str(d)),
+                _strip_crlf(str(exc)),
             )
 
     # 4) 성공 시 projects row 제거.
@@ -2604,13 +2634,17 @@ async def purge_project(
         await db.delete_project_row(slug)
         project_removed = True
 
+    # files/bytes 는 actual delete 결과 (pre - post). files_failed 면 post 가
+    # 0 이 아닐 수 있음 → 정확한 deleted 수만 응답에 노출 (Codex T5 일치).
+    files_after, bytes_after = _disk_usage_for_slug(slug)
     return {
         "deleted": {
             "assets": deleted_db["assets"],
+            "batches": will_delete["batches"],  # DB DELETE 안에 batch 직접 row 없음 — pre count 그대로.
             "tasks": deleted_db["tasks"],
             "candidates": deleted_db["candidates"],
-            "files": files_count,
-            "bytes": bytes_count,
+            "files": max(0, files_count - files_after),
+            "bytes": max(0, bytes_count - bytes_after),
         },
         "files_failed": files_failed,
         "project_removed": project_removed,
@@ -2636,17 +2670,27 @@ async def purge_retry(slug: str) -> dict[str, Any]:
         )
 
     files_failed = False
+    data_root = DATA_DIR.resolve()
     for d in purge_target_dirs(slug):
         try:
+            resolved = d.resolve()
+            if data_root != resolved and data_root not in resolved.parents:
+                logging.getLogger(__name__).warning(
+                    "PURGE_RETRY_PATH_REJECTED: project=%s resolved=%s outside DATA_DIR",
+                    _strip_crlf(slug),
+                    _strip_crlf(str(resolved)),
+                )
+                files_failed = True
+                continue
             if d.is_dir():
                 shutil.rmtree(d, ignore_errors=False)
         except OSError as exc:
             files_failed = True
             logging.getLogger(__name__).warning(
                 "PURGE_RETRY_FILE_FAILED: project=%s dir=%s err=%s",
-                slug,
-                d,
-                str(exc).replace("\r", "").replace("\n", ""),
+                _strip_crlf(slug),
+                _strip_crlf(str(d)),
+                _strip_crlf(str(exc)),
             )
 
     project_removed = False
@@ -2877,8 +2921,11 @@ async def list_batch_tasks_api(batch_id: str) -> dict[str, Any]:
 )
 async def retry_failed_batch_tasks_api(batch_id: str) -> dict[str, Any]:
     """배치 내 ``failed`` 태스크만 골라 큐로 되돌린다."""
-    if not await db.get_batch_detail(batch_id):
+    detail = await db.get_batch_detail(batch_id)
+    if not detail:
         raise HTTPException(status_code=404, detail=f"batch not found: {batch_id}")
+    # archive 후 retry 도 새 work — soft drain 가드.
+    await ensure_project_writable(detail["project"])
     retried = await db.retry_failed_batch_tasks(batch_id)
     if retried:
         await event_broker.publish(
@@ -3039,6 +3086,8 @@ async def reject_batch_candidate(batch_id: str, candidate_id: int) -> dict[str, 
     candidate = await db.get_candidate_by_id(candidate_id)
     if candidate is None or candidate.get("batch_id") != batch_id:
         raise HTTPException(status_code=404, detail="후보를 찾을 수 없습니다.")
+    # archive 후 cherry-pick 결정도 read-only — drain 일관성.
+    await ensure_project_writable(candidate["project"])
     ok = await db.reject_candidate(candidate_id)
     if not ok:
         raise HTTPException(status_code=500, detail="reject 처리 실패")
@@ -3061,6 +3110,7 @@ async def unreject_batch_candidate(batch_id: str, candidate_id: int) -> dict[str
     candidate = await db.get_candidate_by_id(candidate_id)
     if candidate is None or candidate.get("batch_id") != batch_id:
         raise HTTPException(status_code=404, detail="후보를 찾을 수 없습니다.")
+    await ensure_project_writable(candidate["project"])
     ok = await db.unreject_candidate(candidate_id)
     if not ok:
         raise HTTPException(status_code=500, detail="unreject 처리 실패")
@@ -3155,6 +3205,7 @@ async def undo_approve(asset_id: str) -> dict[str, Any]:
     asset = await db.get_asset(asset_id)
     if asset is None:
         raise HTTPException(status_code=404, detail="에셋을 찾을 수 없습니다.")
+    await ensure_project_writable(asset["project"])
 
     primary_path_str = asset.get("image_path")
     history = await db.get_latest_asset_history(asset_id)
@@ -3597,6 +3648,7 @@ async def select_asset_candidate(asset_id: str, body: SelectCandidateRequest) ->
     asset = await db.get_asset(asset_id)
     if asset is None:
         raise HTTPException(status_code=404, detail="에셋을 찾을 수 없습니다.")
+    await ensure_project_writable(asset["project"])
     rows = await db.list_asset_candidates(asset["project"], asset["asset_key"], body.job_id)
     pick = next((r for r in rows if int(r["slot_index"]) == body.slot_index), None)
     if pick is None:
@@ -3680,6 +3732,7 @@ async def restore_asset_history(asset_id: str, body: RestoreHistoryRequest) -> d
     asset = await db.get_asset(asset_id)
     if asset is None:
         raise HTTPException(status_code=404, detail="에셋을 찾을 수 없습니다.")
+    await ensure_project_writable(asset["project"])
     history_rows = await db.list_asset_history(asset_id)
     target = next((h for h in history_rows if int(h["version"]) == body.version), None)
     if target is None:
@@ -3875,6 +3928,7 @@ async def revalidate_project_assets(
     body.asset_keys 를 지정하면 해당 키만, 미지정 시 전체 프로젝트 에셋을 대상으로 한다.
     디스크 이미지를 그대로 읽어 정책만 바꿔 재평가하므로 재생성 없이 fail → pass 전환 가능.
     """
+    await ensure_project_writable(project)
     assets = await db.list_assets(project=project)
     if body.asset_keys is not None:
         key_set = set(body.asset_keys)

@@ -81,11 +81,17 @@ def test_purge_dry_run_returns_counts_no_changes(isolated) -> None:
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["will_delete"]["assets"] == 1
+    # design doc actual-delete 일치 (Codex T5): tasks 는 row count, batches 는
+    # 별도 키. seeded asset 만 있고 generation_tasks 는 없으므로 tasks=0.
+    assert body["will_delete"]["tasks"] == 0
+    assert body["will_delete"]["batches"] == 0
     assert body["will_delete"]["files"] == 2  # approved + candidates
     assert body["will_delete"]["bytes"] > 0
     assert body["blocking"] is None
-    # DB 변경 없음.
-    asyncio.run(db.get_project("ready-purge")) is not None
+    # DB 변경 없음 — dry-run 후에도 row 존재 + 디스크 유지.
+    assert asyncio.run(db.get_project("ready-purge")) is not None
+    assert (tmp / "data" / "approved" / "ready-purge").is_dir()
+    assert (tmp / "data" / "candidates" / "ready-purge").is_dir()
 
 
 def test_purge_400_when_neither_flag_set(isolated) -> None:
@@ -122,6 +128,60 @@ def test_purge_confirm_clears_db_and_disk(isolated) -> None:
     # 디스크 디렉토리 사라짐.
     assert not approved.exists()
     assert not candidates.exists()
+
+
+def test_purge_blocks_when_task_is_processing(isolated) -> None:
+    """B1 회귀 가드: claim_next_task 가 마킹하는 'processing' 상태도 active_task
+    카운트에 잡혀야 한다 (subagent review #1). 이전 버전은 ('queued','running')
+    만 봤기 때문에 in-flight processing task 가 있어도 purge 가 통과했다.
+    """
+    db, tmp = isolated
+
+    async def seed_processing_task() -> None:
+        import aiosqlite
+
+        await db.upsert_project_idempotent("being-processed")
+        await db.archive_project("being-processed")
+        await db.create_job("job-proc", "generation", None)
+        await db.enqueue_generation_task(
+            {
+                "job_id": "job-proc",
+                "project": "being-processed",
+                "asset_key": "k",
+                "category": "sprite",
+                "prompt": "x",
+                "negative_prompt": None,
+                "model_name": "m",
+                "width": 64,
+                "height": 64,
+                "steps": 1,
+                "cfg": 1.0,
+                "sampler": "DPM++ 2M",
+                "expected_size": 64,
+                "max_colors": 32,
+                "max_retries": 3,
+                "batch_id": "b1",
+                "seed": 1,
+            }
+        )
+        # 워커 가 claim_next_task 로 'processing' 으로 옮긴 상태를 직접 시뮬레이션.
+        async with aiosqlite.connect(db.db_path) as conn:
+            await conn.execute(
+                "UPDATE generation_tasks SET status='processing', "
+                "next_attempt_at='2099-01-01T00:00:00+00:00' WHERE project=?",
+                ("being-processed",),
+            )
+            await conn.commit()
+
+    asyncio.run(seed_processing_task())
+    with TestClient(server.app) as client:
+        dry = client.post("/api/projects/being-processed/purge?dry_run=true")
+        confirm = client.post("/api/projects/being-processed/purge?confirm=true")
+    assert dry.status_code == 200, dry.text
+    assert dry.json()["blocking"] is not None
+    assert dry.json()["blocking"]["active_task_count"] >= 1
+    assert confirm.status_code == 409
+    assert confirm.json()["detail"]["error"] == "active_tasks_in_flight"
 
 
 def test_purge_dry_run_active_tasks_blocking(isolated) -> None:

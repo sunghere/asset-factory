@@ -175,6 +175,26 @@ def test_upsert_project_idempotent_inserts_only_first_time(tmp_path: Path) -> No
     asyncio.run(scenario())
 
 
+def test_archive_refuses_when_purging_at_db_layer(tmp_path: Path) -> None:
+    """S7 회귀 가드: HTTP 가드 우회한 직접 호출자도 purging project 를 archive
+    못 한다 (subagent #6). DB 레이어 WHERE 절이 contract 보장.
+    """
+
+    async def scenario() -> None:
+        db = Database(tmp_path / "guard.db")
+        await db.init()
+        await db.upsert_project_idempotent("being-purged")
+        await db.archive_project("being-purged")
+        await db.set_project_purge_status("being-purged", "purging")
+        # Direct DB call — HTTP 가드 우회.
+        result = await db.archive_project("being-purged")
+        assert result is None  # purging 이면 archive 거부.
+        result_un = await db.unarchive_project("being-purged")
+        assert result_un is None  # purging 이면 unarchive 도 거부.
+
+    asyncio.run(scenario())
+
+
 def test_archive_unarchive_round_trip(tmp_path: Path) -> None:
     async def scenario() -> None:
         db = Database(tmp_path / "arch.db")
@@ -202,6 +222,7 @@ def test_project_counts_zero_for_empty_project(tmp_path: Path) -> None:
         assert c == {
             "asset_count": 0,
             "batch_count": 0,
+            "task_count": 0,
             "candidate_count": 0,
             "active_task_count": 0,
             "last_active_at": None,

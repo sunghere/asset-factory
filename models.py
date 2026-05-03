@@ -396,7 +396,11 @@ class Database:
             )
             await conn.commit()
             if invalid:
-                preview = invalid[:10]
+                # Legacy free-form 값에 CRLF 가 섞여 있을 수 있으므로 (AGENTS.md
+                # §1 log injection 방어) 출력 전 strip.
+                preview = [
+                    s.replace("\r", "").replace("\n", "") for s in invalid[:10]
+                ]
                 suffix = "..." if len(invalid) > 10 else ""
                 logger.warning(
                     "PROJECT_QUARANTINE: %d legacy project values not migrated to registry "
@@ -510,11 +514,17 @@ class Database:
         return await self.get_project(slug)
 
     async def archive_project(self, slug: str) -> dict[str, Any] | None:
-        """archived_at 세팅 (idempotent — 이미 archived 면 그대로)."""
+        """archived_at 세팅 (idempotent — 이미 archived 면 그대로).
+
+        purge_status 가 'purging' 인 project 는 거부 (None 반환) — DB 레이어
+        가 contract 를 직접 보장. HTTP layer 가드만 두면 직접 호출자 (스크립
+        트 / 스케줄러) 가 우회 가능 (subagent review #6).
+        """
         async with aiosqlite.connect(self.db_path) as conn:
             await conn.execute("BEGIN IMMEDIATE")
             cursor = await conn.execute(
-                "UPDATE projects SET archived_at=COALESCE(archived_at, ?) WHERE slug=?",
+                "UPDATE projects SET archived_at=COALESCE(archived_at, ?) "
+                "WHERE slug=? AND purge_status IS NULL",
                 (utc_now(), slug),
             )
             await conn.commit()
@@ -523,11 +533,12 @@ class Database:
         return await self.get_project(slug)
 
     async def unarchive_project(self, slug: str) -> dict[str, Any] | None:
-        """archived_at 해제. purge_status 진행 중이면 호출자가 거부."""
+        """archived_at 해제. purge_status 진행 중이면 거부 (None 반환)."""
         async with aiosqlite.connect(self.db_path) as conn:
             await conn.execute("BEGIN IMMEDIATE")
             cursor = await conn.execute(
-                "UPDATE projects SET archived_at=NULL WHERE slug=?",
+                "UPDATE projects SET archived_at=NULL "
+                "WHERE slug=? AND purge_status IS NULL",
                 (slug,),
             )
             await conn.commit()
@@ -574,13 +585,26 @@ class Database:
                 (slug,),
             )
             batch_count = (await cursor.fetchone())["n"]
+            # task_count: generation_tasks 의 raw rowcount — purge 응답의 actual
+            # delete 수와 의미 일치시키려고 별도 카운트.
+            cursor = await conn.execute(
+                "SELECT COUNT(*) AS n FROM generation_tasks WHERE project=?",
+                (slug,),
+            )
+            task_count = (await cursor.fetchone())["n"]
             cursor = await conn.execute(
                 "SELECT COUNT(*) AS n FROM asset_candidates WHERE project=?", (slug,)
             )
             candidate_count = (await cursor.fetchone())["n"]
+            # task lifecycle: queued → processing → done|failed (claim_next_task
+            # 가 'processing' 으로 마킹). design doc 가 ('pending','running') 으로
+            # 잘못 표기했지만 실제 컬럼 값은 위 두 가지가 active. 'running' 은
+            # *job* status 라 task 와 매치되지 않는다 → 잘못 적으면 in-flight
+            # task 가 있어도 active_task_count==0 으로 새서 archive/purge soft
+            # drain 사전조건이 무력화된다.
             cursor = await conn.execute(
                 "SELECT COUNT(*) AS n FROM generation_tasks "
-                "WHERE project=? AND status IN ('queued','running')",
+                "WHERE project=? AND status IN ('queued','processing')",
                 (slug,),
             )
             active_task_count = (await cursor.fetchone())["n"]
@@ -592,6 +616,7 @@ class Database:
         return {
             "asset_count": asset_count,
             "batch_count": batch_count,
+            "task_count": task_count,
             "candidate_count": candidate_count,
             "active_task_count": active_task_count,
             "last_active_at": last_active_at,

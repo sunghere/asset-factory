@@ -147,6 +147,108 @@ def test_unknown_valid_slug_auto_creates_registry_row(isolated) -> None:
     assert after["slug"] == "never-seen-slug"
 
 
+def test_archived_blocks_revalidate(isolated) -> None:
+    """S8 회귀 가드: /api/projects/{p}/revalidate 도 archived 면 409."""
+    db: Database = isolated
+    asyncio.run(db.upsert_project_idempotent("locked-reval"))
+    asyncio.run(db.archive_project("locked-reval"))
+    with TestClient(server.app) as client:
+        r = client.post("/api/projects/locked-reval/revalidate")
+    assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "project_archived"
+
+
+def test_archived_blocks_retry_failed(isolated) -> None:
+    """S8: /api/batches/{id}/retry-failed 가 archived 일 때 409."""
+    db: Database = isolated
+
+    async def seed_batch_with_failed_task() -> None:
+        import aiosqlite
+
+        await db.upsert_project_idempotent("retry-blocked")
+        await db.create_job("job-r", "generation", None)
+        await db.enqueue_generation_task(
+            {
+                "job_id": "job-r",
+                "project": "retry-blocked",
+                "asset_key": "k",
+                "category": "sprite",
+                "prompt": "x",
+                "negative_prompt": None,
+                "model_name": "m",
+                "width": 64,
+                "height": 64,
+                "steps": 1,
+                "cfg": 1.0,
+                "sampler": "DPM++ 2M",
+                "expected_size": 64,
+                "max_colors": 32,
+                "max_retries": 3,
+                "batch_id": "bx",
+                "seed": 1,
+            }
+        )
+        async with aiosqlite.connect(db.db_path) as conn:
+            await conn.execute(
+                "UPDATE generation_tasks SET status='failed' WHERE batch_id=?",
+                ("bx",),
+            )
+            await conn.commit()
+        await db.archive_project("retry-blocked")
+
+    asyncio.run(seed_batch_with_failed_task())
+    with TestClient(server.app) as client:
+        r = client.post("/api/batches/bx/retry-failed")
+    assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "project_archived"
+
+
+def test_archived_blocks_candidate_reject(isolated) -> None:
+    """S8: candidate reject 도 archived 면 409."""
+    db: Database = isolated
+
+    async def seed_candidate() -> None:
+        await db.upsert_project_idempotent("cherry-locked")
+        await db.insert_asset_candidate(
+            project="cherry-locked",
+            asset_key="k",
+            slot_index=0,
+            job_id="job-c",
+            image_path="/tmp/x.png",
+            width=64,
+            height=64,
+            color_count=10,
+            validation_status="pass",
+            validation_message=None,
+            generation_seed=1,
+            generation_model=None,
+            generation_prompt="p",
+            metadata_json=None,
+            batch_id="bc",
+        )
+        # archive AFTER candidate insert (archive 가드는 worker 에서 다른 path).
+        await db.archive_project("cherry-locked")
+
+    asyncio.run(seed_candidate())
+    # 가드 검증을 위해 candidate id 를 먼저 조회.
+    import aiosqlite
+
+    async def get_cid() -> int:
+        async with aiosqlite.connect(db.db_path) as conn:
+            cursor = await conn.execute(
+                "SELECT id FROM asset_candidates WHERE project=? LIMIT 1",
+                ("cherry-locked",),
+            )
+            row = await cursor.fetchone()
+            return int(row[0])
+
+    cid = asyncio.run(get_cid())
+    with TestClient(server.app) as client:
+        r = client.post(f"/api/batches/bc/candidates/{cid}/reject")
+    assert r.status_code == 409
+    assert r.json()["detail"]["error"] == "project_archived"
+
+
 def test_archived_blocks_workflows_generate(isolated) -> None:
     db: Database = isolated
     asyncio.run(db.upsert_project_idempotent("frozen"))
