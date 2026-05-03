@@ -352,23 +352,41 @@ function Assets() {
       <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
         <aside className="filter-side panel-card" style={{ position: 'sticky', top: 16 }}>
           <h4>Project</h4>
-          <label className="row">
-            <input type="checkbox" checked={projectSet.size === 0} onChange={() => setProjectSet(new Set())}/>
-            <span>전체</span>
-          </label>
-          {(projects.data?.items || []).map((p) => {
-            // 새 schema: {slug, display_name, archived_at, ...}. archived 는 dim
-            // 처리 — read 는 가능하지만 새 write 거부 시각 단서 (DESIGN.md A11y).
-            const slug = p.slug;
-            const label = p.display_name || p.slug;
-            const archived = !!p.archived_at;
-            return (
-              <label key={slug} className="row" style={{ opacity: archived ? 0.55 : 1 }}>
-                <input type="checkbox" checked={projectSet.has(slug)} onChange={() => _toggleSetValue(setProjectSet, slug)}/>
-                <span>{label}{archived ? ' ⊘' : ''}</span>
-              </label>
-            );
-          })}
+          <window.Combobox
+            multi
+            options={(projects.data?.items || []).map((p) => ({
+              value: p.slug,
+              label: p.display_name || p.slug,
+              hint: p.archived_at ? '⊘' : undefined,
+            }))}
+            value={Array.from(projectSet)}
+            onChange={(arr) => setProjectSet(new Set(arr))}
+            allLabel="전체"
+            placeholder="프로젝트 선택"
+            searchPlaceholder="프로젝트 검색…"
+            testId="filter-project"
+          />
+          {projectSet.size > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+              {Array.from(projectSet).map((slug) => {
+                const p = (projects.data?.items || []).find((x) => x.slug === slug);
+                return (
+                  <span key={slug} className="chip chip-small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                    {p?.display_name || slug}
+                    <button
+                      type="button"
+                      onClick={() => _toggleSetValue(setProjectSet, slug)}
+                      aria-label={`remove ${slug}`}
+                      style={{
+                        background: 'transparent', border: 0, padding: 0, color: 'var(--text-muted)',
+                        cursor: 'pointer', fontSize: 11, lineHeight: 1,
+                      }}
+                    >×</button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
 
           <h4>Status</h4>
           <label className="row">

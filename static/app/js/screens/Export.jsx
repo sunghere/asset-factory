@@ -179,16 +179,19 @@ function Export() {
           <div className="form-grid">
             <label style={{ gridColumn: 'span 2' }}>
               <span>프로젝트 <span className="hint">(빈 값 = 전체)</span></span>
-              <select className="input" value={project} onChange={(e) => setProject(e.target.value)}>
-                <option value="">— 전체 프로젝트 —</option>
-                {(projects.data?.items || []).map((p) => (
-                  // 새 schema {slug, display_name}. archived 도 export 대상
-                  // (read-only 데이터도 내려받을 수 있어야 함) — 라벨에 ⊘ 표시.
-                  <option key={p.slug} value={p.slug}>
-                    {p.display_name || p.slug}{p.archived_at ? ' ⊘' : ''}
-                  </option>
-                ))}
-              </select>
+              <window.Combobox
+                options={(projects.data?.items || []).map((p) => ({
+                  // archived 도 export 대상 (read-only 데이터 다운로드 가능) — hint 로 표시.
+                  value: p.slug,
+                  label: p.display_name || p.slug,
+                  hint: p.archived_at ? '⊘' : undefined,
+                }))}
+                value={project}
+                onChange={setProject}
+                clearLabel="— 전체 프로젝트 —"
+                placeholder="— 전체 프로젝트 —"
+                searchPlaceholder="검색…"
+              />
             </label>
 
             <label style={{ gridColumn: 'span 2' }}>

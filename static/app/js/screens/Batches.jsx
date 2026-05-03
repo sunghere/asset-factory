@@ -23,9 +23,18 @@ function _batchesSinceIso(hours) {
   return d.toISOString();
 }
 
+function _readBatchesQS() {
+  // URL 쿼리에서 초기 필터 픽업 (외부 deep-link, 예: /batches?project=cat&status=processing).
+  const sp = new URLSearchParams(window.location.search || '');
+  return {
+    status: sp.get('status') || 'all',
+    project: sp.get('project') || 'all',
+  };
+}
+
 function Batches() {
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [projectFilter, setProjectFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState(() => _readBatchesQS().status);
+  const [projectFilter, setProjectFilter] = useState(() => _readBatchesQS().project);
   const [sinceFilter, setSinceFilter] = useState('all');
   const [q, setQ] = useState('');
   const sinceIso = useMemo(() => {
@@ -75,8 +84,9 @@ function Batches() {
 
   const projects = useMemo(() => {
     const set = new Set(items.map((b) => b.project || 'default'));
+    if (projectFilter !== 'all') set.add(projectFilter);
     return ['all', ...Array.from(set).sort()];
-  }, [items]);
+  }, [items, projectFilter]);
 
   function statusPill(b) {
     if ((b.failed || 0) > 0) return <span className="pill pill-fail">failed {b.failed}</span>;

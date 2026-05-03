@@ -704,9 +704,9 @@ label.block > span,
 
 /* ─── Gallery filter sidebar ────────────────────────────────────── */
 .filter-side {
-  width: 220px;
+  width: 240px;
   flex-shrink: 0;
-  padding: 4px 0;
+  padding: 14px 14px;
 }
 .filter-side h4 {
   margin: 14px 0 6px;
@@ -826,3 +826,32 @@ label.block > span,
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; border: 2px solid var(--bg-base); }
 ::-webkit-scrollbar-thumb:hover { background: var(--text-faint); }
+
+/* ─── Projects screen ────────────────────────────────────────────── */
+@keyframes pulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(143, 184, 255, 0.55); }
+  50%      { box-shadow: 0 0 0 5px rgba(143, 184, 255, 0); }
+}
+@keyframes purgeShimmer {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.4; }
+}
+.project-row {
+  transition: border-color 120ms ease;
+}
+.project-row:hover {
+  border-color: var(--border-strong);
+}
+.project-row.archived { opacity: 0.6; }
+.project-row.archived:hover { opacity: 0.85; }
+.project-row .pulse-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--accent-pick); display: inline-block;
+  animation: pulseDot 1.6s ease-out infinite;
+}
+.project-row .rail-purging { animation: purgeShimmer 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .project-row .pulse-dot,
+  .project-row .rail-purging { animation: none; }
+  .project-row { transition: none; }
+}
