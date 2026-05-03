@@ -91,7 +91,19 @@ P2 는 IP-Adapter ckpt 추가 + 효과 측정이 필요해 작업 분량이 크�
 
 ---
 
-## ⚠️ Draft 상태
+## ⚠️ Draft 상태 + 핸드오프
 
-본 PR 은 **추적용 draft**. P0/P1 작업이 진행됨에 따라 커밋 추가. NEXT.md
-는 작업 진행 상황 / 결정 사항 / 검증 결과를 반영해 갱신.
+본 PR 은 **추적용 draft**. P0/P1 의 ComfyUI 워크플로우 JSON 작업은 *원격
+ComfyUI 서버 (192.168.50.225:8188)* 접근이 필요하므로 **별도 워크플로우
+작업자에게 핸드오프** 됩니다.
+
+📄 **핸드오프 문서**: [`docs/handoff/sprite-single-variants.md`](./docs/handoff/sprite-single-variants.md)
+
+워크플로우 작업자가 처리할 산출물:
+- `Sprite_PixelItem_V1_api.json` (P0 — 약 10 nodes, V36 Pro stage1 베이스 + 알파 노드)
+- `Sprite_SinglePose_V1_api.json` (P1 — 17 nodes, V38 pixel_alpha 베이스 + 단일 pose)
+- `pose_grid_1x1_{front,right,back,custom}.png` 4종 (P1 — 단일 stick figure)
+- 각각의 검증 호출 결과 PNG 1장씩
+
+JSON 도착 후 멍멍 (코드측) 이 registry/meta/tests/공통 chore 처리하고
+ready for review 로 전환합니다.
