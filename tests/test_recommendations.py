@@ -314,3 +314,100 @@ def test_search_match_to_dict(tmp_path: Path) -> None:
     matches = search(reg, must_tags=["pixel-art"])
     d = matches[0].to_dict()
     assert set(d.keys()) == {"variant", "intent", "tags_hit"}
+
+
+# ----------------------------------------------------------------------------
+# GGU-663 회귀 가드 — sprite/* 카테고리의 단일 layout 변형 시리즈
+#
+# 사고 회고: DocGGumi `crop_berry` (64×64 픽셀 berry bush + 알파) 의뢰가
+# Asset Design Relay 의 `recommend` top-1 인 `sprite/pixel_alpha` 로 라우팅 →
+# 1280×640 1×3 캐릭터 시트가 *비-캐릭터 의뢰* 에 강제로 생성됨.
+#
+# 본 회귀는 *실제 workflows/registry.yml* 로 recommend 를 호출해 카탈로그 빈 칸이
+# 메워졌는지 + ranking 룰 보강이 단일 의뢰를 새 변형으로 잘 라우팅하는지 검증.
+# 실 매니페스트가 없는 환경 (PoC 미배포) 에선 skip.
+# ----------------------------------------------------------------------------
+
+
+def _real_registry() -> WorkflowRegistry | None:
+    """실 ``workflows/registry.yml`` 로 registry 를 로드. 없으면 None."""
+    repo_root = Path(__file__).resolve().parent.parent
+    registry_root = repo_root / "workflows"
+    if not (registry_root / "registry.yml").exists():
+        return None
+    return WorkflowRegistry(root=registry_root)
+
+
+def test_ggu663_korean_single_object_routes_to_pixel_item() -> None:
+    """한국어 *단일 오브젝트* 의뢰 → ``sprite/pixel_item`` top-1.
+
+    GGU-663 핵심 케이스: '단일 작물 + 알파 + 투명 배경' 의뢰. 사고 당시는 카탈로그에
+    빈 칸이라 1×3 sprite 변형으로 라우팅됐다. 본 테스트는 *카탈로그 빈 칸이 메워졌고
+    + ranking 룰이 단일 변형을 top-1 로 잡는지* 둘 다 검증.
+    """
+    reg = _real_registry()
+    if reg is None:
+        pytest.skip("workflows/registry.yml 미배포")
+    cands = recommend(reg, query="단일 작물 픽셀 알파 투명배경", top=3)
+    assert cands, "recommend 가 빈 결과 반환 — pixel_item meta 매칭 실패"
+    assert cands[0].variant == "sprite/pixel_item", (
+        f"pixel_item 이 top-1 이어야 함: 실제 top-3 = {[c.variant for c in cands]}"
+    )
+
+
+def test_ggu663_korean_single_character_routes_to_single_pose() -> None:
+    """한국어 *단일 캐릭터 1장* 의뢰 → ``sprite/single_pose`` top-1.
+
+    1×3 시트가 불필요한 단일 캐릭터 의뢰. 사고 당시는 단일 캐릭터도 1×3 강제 변형
+    으로 라우팅됐다.
+    """
+    reg = _real_registry()
+    if reg is None:
+        pytest.skip("workflows/registry.yml 미배포")
+    cands = recommend(reg, query="단일 캐릭터 1장 픽셀 알파 투명배경", top=3)
+    assert cands, "recommend 가 빈 결과 반환"
+    assert cands[0].variant == "sprite/single_pose", (
+        f"single_pose 가 top-1 이어야 함: 실제 top-3 = {[c.variant for c in cands]}"
+    )
+
+
+def test_ggu663_pixel_alpha_not_top_for_single_object_query() -> None:
+    """1×3 강제 변형 ``sprite/pixel_alpha`` 가 *단일 오브젝트* query 에서 top-1 이
+    아니어야 한다.
+
+    사고 당시는 pixel_alpha 가 score 0.65 로 top-1 (false confidence). recommend
+    룰 보강 (warnings 페널티 + multi-view-grid 페널티) 으로 *단일 의뢰* 에 한해
+    1×3 변형이 위로 올라오지 않도록 차단. top-1 만 검증 — top-N 에는 들어올 수
+    있음 (사용자가 명시적으로 1×3 시트 의뢰 의도일 때).
+    """
+    reg = _real_registry()
+    if reg is None:
+        pytest.skip("workflows/registry.yml 미배포")
+    cands = recommend(reg, query="단일 작물 픽셀 알파 투명배경", top=5)
+    assert cands, "recommend 가 빈 결과"
+    assert cands[0].variant != "sprite/pixel_alpha", (
+        f"단일 오브젝트 query 에서 pixel_alpha 가 top-1 이면 안됨: 실제 = {cands[0].variant}"
+    )
+
+
+def test_ggu663_warnings_surfaced_for_misrouted_grid_variants() -> None:
+    """1×3 grid 변형이 단일 query 결과에 포함되더라도 ``not_for_warnings`` 가 *함께*
+    노출되어야 — 사용자/Asset Relay 가 경고 보고 reject 가능.
+
+    사고 당시 클라이언트가 warnings 를 무시하고 top-1 채택. 본 테스트는 *경고가
+    실제로 응답에 실리는지* 만 보장. 클라이언트 측 가드 (sincerity-skills#17) 가
+    경고 표시 + 4축 셀프체크 강제.
+    """
+    reg = _real_registry()
+    if reg is None:
+        pytest.skip("workflows/registry.yml 미배포")
+    cands = recommend(
+        reg, query="단일 작물 픽셀 알파 투명배경", top=20, include_unavailable=True,
+    )
+    by_variant = {c.variant: c for c in cands}
+    # pixel_alpha 가 score>0 으로 결과에 포함되면 warnings 가 적어도 1개 있어야.
+    if "sprite/pixel_alpha" in by_variant:
+        warnings = by_variant["sprite/pixel_alpha"].not_for_warnings
+        assert warnings, (
+            "pixel_alpha 가 단일 의뢰 결과에 포함됐으면 not_for_warnings 가 노출돼야 함"
+        )

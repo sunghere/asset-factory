@@ -12,6 +12,9 @@
 - use_cases 매칭마다 +0.15, max +0.45
 - tags 매칭마다 +0.1, max +0.3
 - not_for 매칭마다 -0.5 (페널티 강함 — 오선택 차단)
+- not_for hit ≥ 1 시 추가 -0.2 (false confidence top hit 차단 — GGU-663 회고)
+- 단일 의뢰 키워드 (single/object/crop/item/소품 등) + multi-view grid 변형 →
+  추가 -0.3 (단일 오브젝트 의뢰가 1×3 sprite 변형으로 잘못 라우팅 차단)
 - 0.0–1.0 클램프
 """
 
@@ -25,6 +28,43 @@ from workflow_registry import VariantSpec, WorkflowRegistry
 
 # 한국어 / 영어 / 숫자 토큰만. 점수 계산 시 query 와 meta 양쪽에 적용.
 _TOKEN_RE = re.compile(r"[a-z0-9가-힣]+")
+
+# variant 참조 ("sprite/pixel_alpha", "illustration/hyphoria_*", "pixel_bg/sdxl_hires"
+# 등) 패턴. not_for 매칭 시 variant 이름의 generic 토큰 ('pixel'/'alpha') 이
+# query 와 false-positive 매칭하는 걸 차단하려고 매칭 텍스트에서 제거.
+#
+# 카테고리 prefix 화이트리스트 — 'scale/age' 같은 일반 슬래시 표현이 잘못 잡히지
+# 않도록 카테고리 이름을 명시. registry 에 신규 카테고리 추가 시 본 정규식도 갱신.
+# `\b` 끝 boundary 는 안 씀 — `pixel_bg/*` 의 `*` 가 word char 아니라 boundary
+# 매칭이 깨짐.
+_VARIANT_REF_RE = re.compile(
+    r"\b(?:sprite|illustration|pixel_bg|icon)/[\w*]+",
+    re.IGNORECASE,
+)
+
+
+# 단일 의뢰 키워드 풀 — query 에 이 토큰이 있으면 *단일 오브젝트/캐릭터* 의뢰로 추정.
+# GGU-663 회고 (DocGGumi crop_berry) — 단일 픽셀 오브젝트 의뢰가 1×3 sprite 시트
+# 변형으로 잘못 라우팅된 사고. 단일 의뢰 + multi-view grid 변형 조합에 페널티.
+_SINGLE_INTENT_TOKENS: frozenset[str] = frozenset({
+    # 영문 — 단일 의도
+    "single", "1x1", "one", "standalone", "lone",
+    # 영문 — 비-캐릭터 오브젝트
+    "object", "item", "items", "crop", "crops", "prop", "props",
+    "plant", "plants", "food", "weapon", "weapons",
+    "berry", "berries", "wheat", "bush", "potion", "coin", "coins",
+    "barrel", "chest", "flower", "fruit", "fruits", "vegetable",
+    "mushroom", "gem", "gems", "tile", "tiles", "tool", "tools",
+    # 한글
+    "단일", "오브젝트", "아이템", "작물", "소품", "식물", "음식",
+    "베리", "도구",
+})
+
+# multi-view / 1×3 grid 강제 변형의 시그니처 태그. 변형 메타의 tags 와 교집합 검사.
+_MULTI_VIEW_GRID_TAGS: frozenset[str] = frozenset({
+    "1x3-grid", "pose-sheet", "pose-grid", "character-sheet",
+    "turnaround", "multi-view", "sprite-sheet",
+})
 
 
 def _tokenize(text: str) -> list[str]:
@@ -108,12 +148,45 @@ def _score_one(
     score += min(len(tags_hit) * 0.1, 0.3)
 
     # not_for 페널티 — 매칭 시 -0.5 (강한 페널티, 오선택 차단).
+    #
+    # 매칭 알고리즘:
+    # 1) variant 참조 (`sprite/pixel_alpha` 등) 제거 — 안내 부분의 generic
+    #    토큰 false positive 차단.
+    # 2) self-intent 토큰 (변형 자체의 use_cases + tags 토큰 합집합) 차감 —
+    #    변형의 target 단어가 not_for 안내문에도 등장하는 자기참조 false
+    #    positive 차단 (예: single_pose 의 not_for "캐릭터 아닌 ... " 의 '캐릭터'
+    #    가 query '캐릭터' 와 매칭되어 single_pose 자체가 깎이는 모순).
+    # 3) 단어 단위 토큰 set intersection (substring 매칭 X) — '1girl' 토큰이
+    #    'character' 안에 잘못 매칭되는 거 차단.
+    self_intent_tokens: set[str] = set()
+    for uc in meta.use_cases:
+        self_intent_tokens |= set(_tokenize(uc))
+    for tag in meta.tags:
+        self_intent_tokens |= set(_tokenize(tag))
+
     not_for_hits: list[str] = []
     for nf in meta.not_for:
-        nf_low = nf.lower()
-        if any(t in nf_low for t in q_tokens):
+        nf_clean = _VARIANT_REF_RE.sub(" ", nf)
+        nf_tokens = set(_tokenize(nf_clean)) - self_intent_tokens
+        if q_tokens & nf_tokens:
             not_for_hits.append(nf)
     score -= len(not_for_hits) * 0.5
+
+    # 추가 페널티 (GGU-663 회고):
+    # 1) not_for hit 이 1개 이상이면 -0.2 가산 — 메인 라인업이 false confidence
+    #    로 top hit 되는 사고 (recommend score 0.65 인데 not_for_warnings 1개)
+    #    방지. 사용자가 warnings 보고 reject 해야 하는데 기존 페널티 -0.5 로는
+    #    여전히 top hit 가능 → -0.2 추가로 *경계선* 변형이 위로 안 올라옴.
+    if not_for_hits:
+        score -= 0.2
+    # 2) 단일 의뢰 키워드 + multi-view grid 변형 → -0.3. query 에 단일/object/
+    #    crop/item/소품 등이 있는데 변형 tags 가 1×3-grid/sprite-sheet/turnaround
+    #    이면 단일 오브젝트 의뢰가 캐릭터 시트로 라우팅되는 케이스. tags 매칭이
+    #    +0.1 줄 수 있어 (예: "sprite" 토큰이 sprite-sheet tag 매칭) 그걸 상쇄.
+    if q_tokens & _SINGLE_INTENT_TOKENS:
+        var_tag_set = {t.lower() for t in meta.tags}
+        if var_tag_set & _MULTI_VIEW_GRID_TAGS:
+            score -= 0.3
 
     score = max(0.0, min(1.0, score))
     return score, tuple(use_cases_hit), tuple(tags_hit), tuple(not_for_hits)

@@ -27,6 +27,53 @@ presets:
   NEG_ILLUSTRATION: |
     (worst quality, low quality:1.4), blurry, jpeg artifacts, deformed, bad anatomy,
     watermark, text, signature, extra fingers, mutated hands
+  # 단일 픽셀 오브젝트 (작물·아이템·소품) 용 — 캐릭터 차단 + 환경/풍경 차단 +
+  # 복수/그룹 차단. NEG_PIXEL_SPRITE 는 1×3 sprite 시트용이라 캐릭터 차단이 없어
+  # 단일 오브젝트 의뢰가 캐릭터로 fallback 되는 사고 (GGU-663) 가 발생 → 본
+  # preset 신규. 검증 회고:
+  # - 1차: 'fantasy farm' 표현이 farm 풍경으로 fallback → environment/landscape 차단
+  # - 2차: SDXL 의 'berry bush' 학습이 bush group/apple tree/orchard 패턴과
+  #   강결합 → group/pile/orchard/grove/scattered 명시 차단
+  NEG_PIXEL_ITEM: |
+    (worst quality, low quality:1.4), blurry, jpeg artifacts, deformed,
+    watermark, text, signature, photorealistic, 3d, realistic, photo,
+    smooth shading, anti-aliasing, gradient background, complex background,
+    1girl, 1boy, person, character, multiple poses, 1x3 grid, 3x3 grid,
+    character sheet,
+    (multiple objects:1.6), (multiple items:1.6), (object collection:1.5),
+    (group of:1.6), (pile of:1.6), (stack of:1.5), (cluster:1.5),
+    (still life:1.4), (composition of:1.4),
+    surrounded by, scattered, several, two of, three of, four of,
+    duplicates, doubled, paired,
+    (tile pattern:1.6), (wallpaper:1.6), (repeating pattern:1.6),
+    (repeated:1.5), (all-over pattern:1.5), (pattern background:1.5),
+    (seamless pattern:1.5), tile grid,
+    (apple tree:1.4), (fruit tree:1.4), (orchard:1.4), (grove:1.4),
+    branches, leaves around,
+    plants around, plants behind, plant group, multiple plants,
+    plant collection, multiple bushes, bush group, bushes around,
+    (fruits scattered:1.4), (berries scattered:1.4), (multiple berries:1.5),
+    (multiple apples:1.5), (multiple coins:1.5),
+    (coin pile:1.5), (treasure pile:1.4),
+    scenery, landscape, environment, forest, farm, garden, field, ground,
+    grass background
+  # 단일 캐릭터 1장 (1×3 시트 불필요) 용 — NEG_PIXEL_SPRITE + 1×3 차단 키워드 추가.
+  # 1차 검증에서 SDXL 이 'sprite' 학습 데이터에서 *3×3 등 grid 패턴* 으로 회귀
+  # → 다양한 grid (1x3/3x3/2x2/4x4/tile) + multiple cells/views/characters 차단 강화.
+  NEG_PIXEL_SINGLE_POSE: |
+    (worst quality, low quality:1.4), blurry, jpeg artifacts, deformed, bad anatomy,
+    watermark, text, signature, photorealistic, 3d, realistic, photo,
+    smooth shading, anti-aliasing, smooth lines, blurred edges,
+    gradient background, complex background, scenery,
+    different sizes, varying scale, oversized character, height variation,
+    close-up, upper body, portrait, cropped character, headshot,
+    floating sword, detached weapon, levitating sword, separated weapon,
+    sword in air, weapon hovering, weapon next to character, disembodied weapon,
+    1x3 grid, 3x3 grid, 2x2 grid, 4x4 grid, tile grid,
+    multiple poses, multiple cells, multiple characters, multiple views,
+    character sheet, sprite sheet, sprite atlas, turnaround,
+    three poses, four poses, nine poses, character row, pose row,
+    sprite, sprite art
 
 # ---- 카테고리 ---------------------------------------------------------------
 categories:
@@ -231,6 +278,56 @@ categories:
           width: 1280
           height: 896
           negative_prompt: ${preset:NEG_PIXEL_SPRITE}
+
+      # --- 단일 layout (1×3 시트가 아닌 단일 셀) ----------------------------
+      # GGU-663 회고 (DocGGumi `crop_berry`) — 단일 오브젝트/캐릭터 의뢰가
+      # 1×3 sprite 시트로 잘못 라우팅되는 사고 차단용 신규 변형 시리즈.
+      # `pixel_item` 은 캐릭터 아닌 단일 픽셀 오브젝트 (작물·아이템·소품·식물·
+      # 음식·무기 단품) 전용. `single_pose` 는 캐릭터 1장 (1×3 시트 불필요한
+      # 단일 캐릭터 의뢰) 전용.
+      pixel_item:
+        description: "단일 픽셀 오브젝트 + 알파 (작물·아이템·소품·식물 — 캐릭터 X)"
+        file: sprite/Sprite_PixelItem_V1_api.json
+        outputs:
+          - { node_title: "Save Stage1",     label: stage1 }
+          - { node_title: "Save PixelAlpha", label: pixel_alpha, primary: true }
+        validation:
+          default: { max_colors: null, require_alpha: false }
+          outputs:
+            stage1:      { max_colors: null }
+            pixel_alpha: { max_colors: 128, require_alpha: true }
+        defaults:
+          steps: 30
+          cfg: 6.5
+          sampler: dpmpp_2m
+          scheduler: karras
+          width: 1024
+          height: 1024
+          negative_prompt: ${preset:NEG_PIXEL_ITEM}
+
+      single_pose:
+        description: "캐릭터 1장 + 알파 (1×3 시트 불필요한 단일 캐릭터)"
+        file: sprite/Sprite_SinglePose_V1_api.json
+        outputs:
+          - { node_title: "Save Stage1",     label: stage1 }
+          - { node_title: "Save Pixelized",  label: pixelized }
+          - { node_title: "Save PixelAlpha", label: pixel_alpha, primary: true }
+        validation:
+          default: { max_colors: null, require_alpha: false }
+          outputs:
+            stage1:      { max_colors: null }
+            pixelized:   { max_colors: 128 }
+            pixel_alpha: { max_colors: 128, require_alpha: true }
+        defaults:
+          steps: 30
+          cfg: 6.5
+          sampler: dpmpp_2m
+          scheduler: karras
+          width: 640
+          height: 640
+          pose_image: pose_grid_1x1_front.png
+          controlnet_strength: 0.85
+          negative_prompt: ${preset:NEG_PIXEL_SINGLE_POSE}
 
       # --- 부속 도구 ----------------------------------------------------------
       pose_extract:

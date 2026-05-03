@@ -35,3 +35,4 @@ scripts/_out_smoke/
 node_modules/
 playwright-report/
 test-results/
+.scratch/

@@ -14,6 +14,8 @@ use_cases:
   - "Quick sketch before final pixel_alpha / hires / rembg_alpha"
 
 not_for:
+  - "단일 *비-캐릭터* 오브젝트 (작물·아이템·소품·식물·음식·무기 단품) — use sprite/pixel_item"
+  - "단일 캐릭터 1장 (1×3 시트 불필요) — use sprite/single_pose"
   - "최종 deliverable — alpha 없음, 픽셀 정렬 없음"
   - "game engine import — use sprite/pixel_alpha"
   - "marketing high-res — use sprite/hires"
