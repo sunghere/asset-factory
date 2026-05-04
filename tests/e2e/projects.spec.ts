@@ -66,12 +66,14 @@ test('flow 2 — archive 후 BatchNew picker 에서 사라짐', async ({ page })
   await page.locator('input[placeholder="Wooridul Factory"]').fill(`E2E ${slug}`);
   await page.getByRole('button', { name: 'Create' }).click();
 
-  // 행이 보임.
-  await expect(page.locator('text=' + slug)).toBeVisible();
+  // 행이 보임. 'text=<slug>' substring 매처는 페이지 제목 prefix
+  // (E2E <slug>) · 정확 행 · 이벤트 로그 (Created <slug>) 셋 모두에
+  // 매칭되어 strict mode 에서 깨진다. 행 컨테이너로 좁혀서 확정.
+  const row = page.locator('div[role="listitem"]').filter({ hasText: slug }).first();
+  await expect(row).toBeVisible();
 
   // ⋯ → Archive.
-  await page.locator(`text=${slug}`).first().scrollIntoViewIfNeeded();
-  const row = page.locator('div[role="listitem"]').filter({ hasText: slug }).first();
+  await row.scrollIntoViewIfNeeded();
   await row.getByRole('button', { name: 'actions' }).click();
   await page.getByRole('button', { name: 'Archive' }).click();
 
@@ -92,17 +94,20 @@ test('flow 3 — archive → purge dry-run → confirm → DB 부재', async ({ 
   await page.locator('input[placeholder="Wooridul Factory"]').fill(`E2E ${slug}`);
   await page.getByRole('button', { name: 'Create' }).click();
 
-  await page.locator('text=' + slug).first().waitFor();
+  // 행이 보일 때까지 대기 — slug 가 페이지 곳곳 (제목/이벤트 로그) 에
+  // 등장하므로 listitem 컨테이너로 좁혀서 매칭.
   const row = page.locator('div[role="listitem"]').filter({ hasText: slug }).first();
+  await row.waitFor();
   await row.getByRole('button', { name: 'actions' }).click();
   await page.getByRole('button', { name: 'Archive' }).click();
 
   // archived 만 보이게 토글.
   await page.getByLabel('Show archived').check();
-  await page.locator('text=' + slug).first().waitFor();
+  // archived 표시 후에도 같은 컨테이너로 row 재탐색 (re-render 안전).
+  const archivedRow = page.locator('div[role="listitem"]').filter({ hasText: slug }).first();
+  await archivedRow.waitFor();
 
   // ⋯ → Purge…
-  const archivedRow = page.locator('div[role="listitem"]').filter({ hasText: slug }).first();
   await archivedRow.getByRole('button', { name: 'actions' }).click();
   await page.getByRole('button', { name: /Purge/ }).click();
 
@@ -128,9 +133,10 @@ test('flow 4 — archive 후 /assets 에서 read 정상', async ({ page }) => {
   await page.locator('input[placeholder="wooridul-factory"]').fill(slug);
   await page.locator('input[placeholder="Wooridul Factory"]').fill(`E2E ${slug}`);
   await page.getByRole('button', { name: 'Create' }).click();
-  await page.locator('text=' + slug).first().waitFor();
-
+  // 같은 안티패턴 회피 — listitem 컨테이너로 좁힘.
   const row = page.locator('div[role="listitem"]').filter({ hasText: slug }).first();
+  await row.waitFor();
+
   await row.getByRole('button', { name: 'actions' }).click();
   await page.getByRole('button', { name: 'Archive' }).click();
 
