@@ -1,0 +1,115 @@
+import { expect, test } from '@playwright/test';
+
+/**
+ * Workflow catalog UI 회귀 가드 — `feat/sprite-single-variants` (PR #57) 머지 후
+ * 추가. 카탈로그 데이터 driven 노출이라 frontend 코드 변경은 없지만, 신규 변형
+ * (sprite/pixel_item, sprite/single_pose) 이 *실제 사용자 화면* 에 등장하는지
+ * 보장.
+ *
+ * Mock 전략 — `/api/comfyui/catalog` 응답을 page.route() 로 fake → ComfyUI 의존
+ * 제거 (CI 호환). 다른 endpoint (projects, sd/catalog/usage) 는 real backend.
+ *
+ * 시나리오:
+ *  1. `/app/catalog` 워크플로우 섹션에 sprite/pixel_item + sprite/single_pose
+ *     카드가 등장
+ *  2. `/app/manual` 의 workflow_category=sprite 선택 시 workflow_variant select
+ *     의 option 에 pixel_item + single_pose 노출
+ *  3. URL prefill (`?workflow_category=sprite&workflow_variant=single_pose`) 시
+ *     해당 변형이 자동 선택됨
+ */
+
+const FAKE_CATALOG = {
+  fetched_at: '2026-05-04T16:00:00Z',
+  stale: false,
+  checkpoints: [
+    { id: 'hyphoria_v002.safetensors', name: 'hyphoria_v002.safetensors', family: 'illustrious', used_by_workflows: ['sprite:single_pose'] },
+    { id: 'pixelArtDiffusionXL_spriteShaper.safetensors', name: 'pixelArtDiffusionXL_spriteShaper.safetensors', family: 'sdxl', used_by_workflows: ['sprite:pixel_item'] },
+  ],
+  loras: [
+    { id: 'pixel_art_a3.safetensors', name: 'pixel_art_a3.safetensors', used_by_workflows: ['sprite:pixel_item'] },
+    { id: 'pixel_character_sprite_illustrious.safetensors', name: 'pixel_character_sprite_illustrious.safetensors', used_by_workflows: ['sprite:single_pose'] },
+  ],
+  vaes: [],
+  controlnets: [
+    { id: 'control-lora-openposeXL2-rank256.safetensors', name: 'control-lora-openposeXL2-rank256.safetensors', used_by_workflows: ['sprite:single_pose'] },
+  ],
+  upscalers: [],
+  workflows: [
+    { id: 'sprite:pixel_alpha', category: 'sprite', label: '픽셀 그리드 + 투명배경 (게임 엔진용) ⭐', variants: 1, uses_models: ['hyphoria_v002.safetensors'], uses_loras: ['pixel_character_sprite_illustrious.safetensors'] },
+    { id: 'sprite:pixel_item',  category: 'sprite', label: '단일 픽셀 오브젝트 + 알파 (작물·아이템·소품·식물 — 캐릭터 X)', variants: 1, uses_models: ['pixelArtDiffusionXL_spriteShaper.safetensors'], uses_loras: ['pixel_art_a3.safetensors'] },
+    { id: 'sprite:single_pose', category: 'sprite', label: '캐릭터 1장 + 알파 (1×3 시트 불필요한 단일 캐릭터)', variants: 1, uses_models: ['hyphoria_v002.safetensors'], uses_loras: ['pixel_character_sprite_illustrious.safetensors'] },
+    { id: 'illustration:hyphoria_hires', category: 'illustration', label: 'Hyphoria HiRes', variants: 1, uses_models: ['hyphoria_v002.safetensors'], uses_loras: [] },
+  ],
+};
+
+test.describe('workflow catalog — sprite/* 신규 단일 layout 변형 노출', () => {
+  test.beforeEach(async ({ page }) => {
+    // ComfyUI catalog mock — fetched_at/stale/workflows 만 있으면 BatchNew/
+    // Manual/Catalog 셋 다 동작.
+    await page.route('**/api/comfyui/catalog', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(FAKE_CATALOG),
+      });
+    });
+    // health 도 mock — Catalog 의 ComfyUI down 배너 회피.
+    await page.route('**/api/comfyui/health', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, available: true, latency_ms: 1 }),
+      });
+    });
+  });
+
+  test('flow 1 — /app/catalog 워크플로우 섹션에 sprite/pixel_item + sprite/single_pose 카드', async ({ page }) => {
+    await page.goto('/app/catalog');
+
+    // 워크플로우 섹션 (h2 또는 h3 에 "워크플로우" 텍스트). Catalog.jsx 의 첫
+    // 섹션 (key='workflows', label='워크플로우').
+    const workflowsHeader = page.getByRole('heading', { name: /워크플로우/ }).first();
+    await expect(workflowsHeader).toBeVisible({ timeout: 10000 });
+
+    // 워크플로우 섹션 안의 카드 — id 가 "sprite:pixel_item" / "sprite:single_pose"
+    // 인 것을 찾기. CatalogCard 의 primaryName 이 label 또는 id (workflow row 는
+    // label) — label 본문에서 신규 변형의 식별 키워드 검증.
+    await expect(page.getByText('단일 픽셀 오브젝트 + 알파', { exact: false })).toBeVisible();
+    await expect(page.getByText('캐릭터 1장 + 알파', { exact: false })).toBeVisible();
+    // 기존 변형도 여전히 노출 (회귀 가드).
+    await expect(page.getByText('픽셀 그리드 + 투명배경', { exact: false })).toBeVisible();
+  });
+
+  test('flow 2 — /app/manual 에서 workflow_category=sprite 선택 시 variant select 에 pixel_item + single_pose 옵션', async ({ page }) => {
+    await page.goto('/app/manual');
+
+    // 카탈로그 로딩 완료 대기 — workflow_category select 가 등장.
+    const categorySelect = page.locator('label', { hasText: 'workflow_category' }).locator('select');
+    await expect(categorySelect).toBeVisible({ timeout: 10000 });
+
+    // sprite 카테고리가 옵션에 있는지 + 선택.
+    await expect(categorySelect.locator('option', { hasText: 'sprite' })).toHaveCount(1);
+    await categorySelect.selectOption('sprite');
+
+    // workflow_variant select 의 option 에 pixel_item + single_pose 노출.
+    const variantSelect = page.locator('label', { hasText: 'workflow_variant' }).locator('select');
+    await expect(variantSelect).toBeVisible();
+    await expect(variantSelect.locator('option', { hasText: 'pixel_item' })).toHaveCount(1);
+    await expect(variantSelect.locator('option', { hasText: 'single_pose' })).toHaveCount(1);
+    // 기존 pixel_alpha 도 여전히 옵션 — 회귀 가드.
+    await expect(variantSelect.locator('option', { hasText: 'pixel_alpha' })).toHaveCount(1);
+  });
+
+  test('flow 3 — URL prefill 로 single_pose 자동 선택 (Catalog 워크플로우 카드 click-through)', async ({ page }) => {
+    await page.goto('/app/manual?workflow_category=sprite&workflow_variant=single_pose');
+
+    // 카테고리 select 가 sprite 로 prefill.
+    const categorySelect = page.locator('label', { hasText: 'workflow_category' }).locator('select');
+    await expect(categorySelect).toBeVisible({ timeout: 10000 });
+    await expect(categorySelect).toHaveValue('sprite');
+
+    // workflow_variant select 가 single_pose 로 prefill.
+    const variantSelect = page.locator('label', { hasText: 'workflow_variant' }).locator('select');
+    await expect(variantSelect).toHaveValue('single_pose');
+  });
+});
