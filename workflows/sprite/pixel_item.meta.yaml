@@ -1,0 +1,128 @@
+# sprite/pixel_item — 단일 픽셀 오브젝트 + 알파 (캐릭터 X).
+#
+# GGU-663 회고 (`crop_berry`) 후속 — 단일 *비-캐릭터* 오브젝트 (작물·아이템·소품·
+# 식물·음식·무기 단품) + 알파 보존 의뢰 전용. V36 Pro stage1 (ControlNet 없는
+# 단일 layout) 베이스에 V38 의 알파 추출 노드 추가.
+#
+# 핵심: positive 의 "single object, no character" + negative 의 캐릭터 차단
+# 키워드 (1girl/1boy/person/character) 가 캐릭터 fallback 차단. 의뢰서에 캐릭터
+# 키워드가 *없는* 의뢰만 본 변형 사용.
+schema_version: 1
+
+intent: |
+  Single pixel-art object (non-character) with alpha — crop, item, prop, plant,
+  food, weapon-only assets. 1024×1024 free layout, no ControlNet, white BG cut.
+
+use_cases:
+  - "RPG 작물 (berry, wheat, corn) 픽셀 스프라이트 + 알파"
+  - "RPG 아이템 (coin, potion, scroll, gem) 단품"
+  - "Top-down 게임 소품 (chest, barrel, fence, sign)"
+  - "단일 식물·음식·무기 단품 (캐릭터 없는 정물)"
+  - "Inventory icon seed — 64×64 다운샘플 raw 데이터"
+
+not_for:
+  - "캐릭터 1장 (1girl/1boy/person/character) — use sprite/single_pose"
+  - "1×3 multi-view 캐릭터 시트 — use sprite/pixel_alpha"
+  - "전체 풍경 / scenery — use pixel_bg/*"
+  - "맥락적 배경 (잔디 위, 진열대, 게임 장면) 단일 오브젝트 — use illustration/* or pixel_bg/* (본 변형은 흰배경 only)"
+  - "복수 오브젝트 한 화면 — use illustration/* or scene workflow"
+  - "logo or app icon — use icon/flat"
+
+output_layout:
+  kind: single
+  rows: 1
+  cols: 1
+  per_cell_size: [1024, 1024]
+  alpha: true
+  notes: |
+    **2 outputs — API caller 가 배경 유무 선택**:
+    - `stage1` (label) — 1024×1024 raw, **흰 배경**. alpha 가 *불필요* 하거나
+      흰 배경 그대로 사용 (UI 카드, 디자인 검토) 할 때.
+    - `pixel_alpha` (primary) — WAS `Image Remove Background (Alpha)` 로 흰색
+      cut → **투명 PNG-32**. 게임 엔진 import 표준.
+
+    같은 generation 에서 둘 다 만들어지므로 *런타임 선택* — 추가 호출 X.
+    *맥락적 배경* (잔디 위, 진열대, 게임 장면) 이 필요한 의뢰는 본 변형 X —
+    `pixel_bg/*` (전체 배경) 또는 `illustration/*` (단일 + scene) 사용.
+    64×64 / 128×128 다운샘플은 게임 엔진에서 nearest 처리 권장.
+
+tags:
+  - pixel-art
+  - transparent-bg
+  - single-object
+  - no-character
+  - non-character
+  - rpg-item
+  - crop
+  - prop
+  - plant
+  - food
+  - 2d-game-asset
+  - illustrious
+  - 작물
+  - 아이템
+  - 소품
+  - 식물
+  - 단일-오브젝트
+
+prompt_template:
+  # base_positive: 단일 오브젝트 강제 + 캐릭터/환경 차단.
+  # 1·2차 검증 회고:
+  # - 1차: "fantasy farm" 표현이 farm 풍경 그림으로 회귀해 alpha cut 실패
+  # - 2차: 'isolated single' 만으로는 약함. SDXL 의 'berry bush' 학습이 *bush
+  #   group* / *apple tree* / *fruit pile* 같은 복수 패턴과 강결합 → 양옆에
+  #   부쉬 무리 잔존
+  # → 3차 보강: `(isolated:1.4)`/`(only one:1.3)` 가중치 + LoRA swap (캐릭터
+  # LoRA `pixel_character_sprite_illustrious` → 일반 픽셀 `pixel_art_a3`) +
+  # CFG 6.5 → 7.5 로 prompt 충실도 강화. 위 3개 변경은 워크플로우 JSON 에서.
+  # "white background" 가 alpha 노드 cut 기준 (threshold=245).
+  base_positive: |
+    pixel art, (isolated single object:1.4), (only one:1.3),
+    alone on plain white background, centered, simple shape,
+    empty surroundings, white empty space around,
+    sharp pixel edges, limited palette,
+    no scenery, no environment, no character, no people, no other objects,
+    masterpiece, best quality, very aesthetic
+  # base_negative: 캐릭터 차단 + 환경/풍경 차단 + 복수/그룹 차단 + 식물군락 차단.
+  # 2차 검증에서 발견한 *SDXL 학습 결합 패턴* — apple tree/orchard/grove,
+  # plant collection, fruit pile, surrounded by — 명시 차단.
+  base_negative: |
+    (worst quality, low quality:1.4), blurry, jpeg artifacts, deformed,
+    watermark, text, signature, photorealistic, 3d, realistic, photo,
+    smooth shading, anti-aliasing, gradient background, complex background,
+    1girl, 1boy, person, character, multiple poses, 1x3 grid, 3x3 grid,
+    character sheet,
+    (multiple objects:1.6), (multiple items:1.6), (object collection:1.5),
+    (group of:1.6), (pile of:1.6), (stack of:1.5), (cluster:1.5),
+    (still life:1.4), (composition of:1.4),
+    surrounded by, scattered, several, two of, three of, four of,
+    duplicates, doubled, paired,
+    (tile pattern:1.6), (wallpaper:1.6), (repeating pattern:1.6),
+    (repeated:1.5), (all-over pattern:1.5), (pattern background:1.5),
+    (seamless pattern:1.5), tile grid,
+    (apple tree:1.4), (fruit tree:1.4), (orchard:1.4), (grove:1.4),
+    branches, leaves around,
+    plants around, plants behind, plant group, multiple plants,
+    plant collection, multiple bushes, bush group, bushes around,
+    (fruits scattered:1.4), (berries scattered:1.4), (multiple berries:1.5),
+    (multiple apples:1.5), (multiple coins:1.5),
+    (coin pile:1.5), (treasure pile:1.4),
+    scenery, landscape, environment, forest, farm, garden, field, ground,
+    grass background
+  user_slot:
+    label: subject
+    description: |
+      오브젝트 *1개* 묘사만. 캐릭터 키워드 (1girl/1boy/person/character) 와
+      *환경/풍경 표현* (forest, farm, garden, field, landscape) + *복수 표현*
+      (group, pile, collection, scattered) 절대 금지. SDXL 의 'berry bush'
+      학습이 *bush group* 패턴과 강결합 → subject 자체에 `(single small ...:1.3)`
+      가중치 권장. 톤 맥락은 "rpg pixel art" / "game asset pixel art" 정도.
+    examples:
+      - "(single small berry:1.3), one red berry, alone, rpg pixel art game item"
+      - "(one golden coin:1.3), shiny edge, single coin alone, fantasy treasure pixel art"
+      - "(single wooden barrel:1.3), iron rings, slightly battered, alone, top-down rpg pixel art"
+      - "(one wheat plant:1.3), ripe golden ears, single stalk alone, game item pixel art"
+    required: true
+    min_chars: 8
+    max_chars: 400
+  injection_rule: "{base_positive}, {subject}"

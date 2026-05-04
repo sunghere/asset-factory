@@ -510,6 +510,99 @@ def test_real_registry_loads(tmp_path: Path) -> None:
     assert sprite_primary.name == "pixel_alpha"
 
 
+def test_sprite_single_layout_variants_json_matches_meta_base_positive() -> None:
+    """JSON 의 CLIPTextEncode "Positive Prompt" 노드 텍스트가 meta.yaml 의
+    `prompt_template.base_positive` 와 *정확히 일치* 해야 — patcher substring
+    매칭이 robust 해야 + patcher 실패 시 fail-safe 가 사고 재현 안 함 (Copilot
+    PR #57 review #3178493980/#3178493988).
+
+    JSON 에 example subject 가 박히면 (예: "1girl, ...", "(single iron sword:
+    1.4), ...") drift 발생 → patcher 동작 변동성 + fail-safe 위험. 본 테스트
+    가 향후 drift 차단.
+    """
+    import re
+    repo_root = Path(__file__).resolve().parent.parent
+    registry_root = repo_root / "workflows"
+    if not (registry_root / "registry.yml").exists():
+        pytest.skip("workflows/registry.yml 미배포")
+    reg = WorkflowRegistry(root=registry_root)
+    sprite = reg.category("sprite")
+
+    def _norm(s: str) -> str:
+        return re.sub(r"\s+", " ", s).strip()
+
+    for variant_name in ("pixel_item", "single_pose"):
+        variant = sprite.variants[variant_name]
+        api = variant.load_api_json()
+        # node "5" 가 Positive Prompt — 두 변형 동일 ID (V36/V38 베이스 컨벤션).
+        json_positive = api["5"]["inputs"]["text"]
+        meta_positive = variant.meta.prompt_template.base_positive.strip()
+        assert _norm(json_positive) == _norm(meta_positive), (
+            f"sprite/{variant_name} JSON positive 와 meta base_positive drift — "
+            f"json[:80]={json_positive[:80]!r}, meta[:80]={meta_positive[:80]!r}"
+        )
+
+
+def test_sprite_single_layout_variants_loaded(tmp_path: Path) -> None:
+    """GGU-663 회고 후속 — ``sprite/pixel_item`` + ``sprite/single_pose`` 신규 변형
+    이 실 매니페스트에서 available + 메타 + 출력 라벨까지 정합한지 검증.
+
+    **검증 대상**:
+    - `pixel_item`: 단일 픽셀 오브젝트 (캐릭터 X) + 알파. EmptyLatent 1024×1024,
+      ControlNet 없음. outputs 2종 (stage1 + pixel_alpha primary).
+    - `single_pose`: 캐릭터 1장 + 알파. EmptyLatent 640×640, pose_image input
+      (4종 alternatives). outputs 3종 (stage1 + pixelized + pixel_alpha primary).
+
+    빈 칸 메우기 자체는 catalog/recommend 단계에서 검증되지만, 메타가 *깨졌어도*
+    available=True 로 통과할 수 있어 (yaml 파서 lenient) 핵심 필드를 명시 검증.
+    """
+    repo_root = Path(__file__).resolve().parent.parent
+    registry_root = repo_root / "workflows"
+    if not (registry_root / "registry.yml").exists():
+        pytest.skip("workflows/registry.yml 이 없음 (PoC 미배포 환경)")
+    reg = WorkflowRegistry(root=registry_root)
+    sprite = reg.category("sprite")
+
+    # pixel_item — 단일 비-캐릭터 오브젝트 + 알파.
+    item = sprite.variants["pixel_item"]
+    assert item.available is True
+    assert item.defaults.get("width") == 1024
+    assert item.defaults.get("height") == 1024
+    assert "pose_image" not in item.defaults  # ControlNet 없음
+    output_labels = {o.label for o in item.outputs}
+    assert output_labels == {"stage1", "pixel_alpha"}
+    primary_outputs = [o for o in item.outputs if o.primary]
+    assert len(primary_outputs) == 1
+    assert primary_outputs[0].label == "pixel_alpha"
+    # meta 가 사이드카에서 로드됐는지 (intent / not_for / prompt_template 모두).
+    assert "non-character" in item.meta.intent.lower() or "캐릭터" in item.meta.intent
+    assert any("single_pose" in nf for nf in item.meta.not_for), (
+        "pixel_item 의 not_for 에 single_pose 안내가 있어야 — 사용자 분기"
+    )
+    assert item.meta.prompt_template is not None
+    assert item.meta.prompt_template.user_slot is not None
+    assert item.meta.prompt_template.user_slot.required is True
+
+    # single_pose — 캐릭터 1장 + 알파, ControlNet 단일 셀.
+    pose = sprite.variants["single_pose"]
+    assert pose.available is True
+    assert pose.defaults.get("width") == 640
+    assert pose.defaults.get("height") == 640
+    assert pose.defaults.get("pose_image") == "pose_grid_1x1_front.png"
+    assert pose.defaults.get("controlnet_strength") == 0.85
+    output_labels = {o.label for o in pose.outputs}
+    assert output_labels == {"stage1", "pixelized", "pixel_alpha"}
+    # input_labels 의 pose_image 에 4종 alternatives 가 있어야 (front + right/back/custom).
+    pose_label = next(il for il in pose.input_labels if il.label == "pose_image")
+    assert pose_label.default == "pose_grid_1x1_front.png"
+    assert {"pose_grid_1x1_right.png",
+            "pose_grid_1x1_back.png",
+            "pose_grid_1x1_custom.png"} <= set(pose_label.alternatives)
+    assert any("pixel_item" in nf for nf in pose.meta.not_for), (
+        "single_pose 의 not_for 에 pixel_item 안내가 있어야 — 단일 비-캐릭터 분기"
+    )
+
+
 def test_get_default_registry_singleton(tmp_path: Path) -> None:
     _write_workflow(tmp_path, "sprite/v.json")
     _write_manifest(

@@ -14,6 +14,8 @@ use_cases:
   - "V38 의 WAS alpha 가 unfit 한 사용자 케이스"
 
 not_for:
+  - "단일 *비-캐릭터* 오브젝트 (작물·아이템·소품·식물·음식·무기 단품) — use sprite/pixel_item"
+  - "단일 캐릭터 1장 (1×3 시트 불필요) — use sprite/single_pose"
   - "alpha 출력 포함된 풀세트 — use sprite/full (V38, 5 outputs)"
   - "한 종류만 필요 — use sprite/v37_pixel 또는 sprite/stage1"
 

@@ -1,0 +1,110 @@
+# sprite/single_pose — 캐릭터 1장 + 알파 (1×3 시트 불필요).
+#
+# GGU-663 회고 후속 — 단일 *캐릭터* 의뢰 (1×3 시트 불필요) + 알파 보존 전용.
+# V38 pixel_alpha 워크플로우의 EmptyLatent / pose grid 만 단일 셀 (640×640) 로
+# 축소한 변형. 시각적 톤은 V38 pixel_alpha 와 동일 (ckpt/LoRA/sampler 동일).
+schema_version: 1
+
+intent: |
+  Single character (1×1 layout, alpha) — for character requests that don't need
+  a 1×3 turnaround sheet. Same V38 pipeline (ControlNet OpenPose + pixel_alpha
+  cut) at 640×640, 1 cell.
+
+use_cases:
+  - "단발 캐릭터 1장 + 알파 (게임 NPC 단일 포즈, 카드 일러스트 단발)"
+  - "1×3 시트 불필요한 의뢰 (front 만 / right 만 / back 만 1장)"
+  - "캐릭터 portrait sprite (full body 1장)"
+  - "다른 변형의 후보 cherry-pick 후 단일 셀로 재생성"
+
+not_for:
+  - "1×3 multi-view 캐릭터 시트 — use sprite/pixel_alpha"
+  - "캐릭터 아닌 단일 오브젝트 (작물·아이템·소품) — use sprite/pixel_item"
+  - "전체 풍경 / scenery — use pixel_bg/*"
+  - "smooth-shading 단일 캐릭터 일러스트 (픽셀아트 아님) — use illustration/hyphoria_*"
+
+output_layout:
+  kind: single
+  rows: 1
+  cols: 1
+  per_cell_size: [640, 640]
+  alpha: true
+  notes: |
+    640×640 단일 셀, ControlNet OpenPose 가 stick figure 1개 적용. V38
+    pixel_alpha 와 동일하게 stage1 (raw 640×640) → pixelized (80→640 nearest)
+    → pixel_alpha (흰 cut) 3장 출력. pose grid 는 pose_grid_1x1_{front,right,
+    back,custom}.png 4종 alternatives.
+
+tags:
+  - pixel-art
+  - transparent-bg
+  - single-character
+  - single-pose
+  - controlnet-pose
+  - 1x1-cell
+  - rpg-character
+  - 2d-game-asset
+  - chibi
+  - illustrious
+  - 단일-캐릭터
+  - 단일-포즈
+  - 픽셀-캐릭터
+
+prompt_template:
+  # base_positive: V38 pixel_alpha 의 1×3/turnaround 키워드 제거 + "single
+  # character / single pose" 명시. "white background" 가 alpha cut 기준.
+  #
+  # 1차 검증에서 'sprite, sprite sheet' 가 SDXL 의 학습된 grid 패턴 (3×3 등) 으로
+  # 회귀 → 'sprite, sprite sheet' 토큰 제거. LoRA `pixel_character_sprite_illustrious`
+  # 트리거인 'pixel_character_sprite' 만 유지.
+  base_positive: |
+    pixel_character_sprite, (pixel art:1.5), white background,
+    one character only, single pose, full body, centered,
+    consistent character design, sharp pixel edges, limited palette,
+    no scenery, no background props, no other characters,
+    masterpiece, best quality, very aesthetic
+  # base_negative: registry preset NEG_PIXEL_SINGLE_POSE 베이스 + 1차 검증에서
+  # 발견한 *3×3 / 9-pose grid 회귀* 차단 키워드 추가. SDXL 이 'sprite' 학습
+  # 데이터에서 grid 패턴으로 fallback 하므로 grid/sheet/multiple 키워드 강화.
+  base_negative: |
+    (worst quality, low quality:1.4), blurry, jpeg artifacts, deformed, bad anatomy,
+    watermark, text, signature, photorealistic, 3d, realistic, photo,
+    smooth shading, anti-aliasing, smooth lines, blurred edges,
+    gradient background, complex background, scenery,
+    different sizes, varying scale, oversized character, height variation,
+    close-up, upper body, portrait, cropped character, headshot,
+    floating sword, detached weapon, levitating sword, separated weapon,
+    sword in air, weapon hovering, weapon next to character, disembodied weapon,
+    1x3 grid, 3x3 grid, 2x2 grid, 4x4 grid, tile grid,
+    multiple poses, multiple cells, multiple characters, multiple views,
+    character sheet, sprite sheet, sprite atlas, turnaround,
+    three poses, four poses, nine poses, character row, pose row,
+    sprite, sprite art
+  user_slot:
+    label: subject
+    description: |
+      캐릭터 묘사 (외형 / 복장 / 무기 / 액션). 단일 포즈라 "three views, turn
+      around" 같은 키워드 절대 금지. ControlNet stick figure 가 자세 결정 — 본
+      base 는 front 기본, right/back 은 pose_image 입력으로 swap.
+    examples:
+      - "1girl, silver hair twin tails, navy school uniform, holding a notebook"
+      - "1boy, brown spiky hair, blue tunic, leather belt with sword"
+      - "1girl, red mage robe, staff in hand, casting pose"
+    required: true
+    min_chars: 8
+    max_chars: 400
+  injection_rule: "{base_positive}, {subject}"
+
+input_labels:
+  pose_image:
+    description: |
+      ControlNet 포즈 가이드. 단일 stick figure PNG (640×640).
+      **default**: pose_grid_1x1_front.png (정면). swap 가능한 alternatives 3종 —
+      right/back/custom. 즉 *총 4종* 의 stick figure 풀, default 1 + alternatives 3.
+      (sprite/pixel_alpha 와 동일 컨벤션 — alternatives 는 default 를 *제외* 한
+      swap 후보만 listing.)
+      등신은 V38 default 와 동일 (2.5h mini chibi). 자세를 직접 만들려면
+      pose_grid_1x1_custom.png 를 사용자가 그려서 ComfyUI input/ 에 배치.
+    alternatives:
+      - pose_grid_1x1_right.png    # 우측 옆모습
+      - pose_grid_1x1_back.png     # 뒷모습
+      - pose_grid_1x1_custom.png   # 사용자 커스텀 (placeholder = front 사본)
