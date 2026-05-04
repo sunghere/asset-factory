@@ -223,3 +223,40 @@ def test_real_registry_loads_and_policy_lookup_works() -> None:
     anim = reg.variant("illustration", "animagine_hires")
     anim_rule = anim.validation.for_output("hires")
     assert anim_rule.max_colors is None
+
+
+def test_character_single_alpha_variant_exists_in_real_registry() -> None:
+    """sprite/character_single_alpha 가 실제 registry 에 등록되어 있는지 검증 (GGU-759)."""
+    registry_root = Path(__file__).resolve().parent.parent / "workflows"
+    reg = WorkflowRegistry(root=registry_root)
+
+    variant = reg.variant("sprite", "character_single_alpha")
+
+    # status: ready (GGU-760 workflow JSON 납품 완료) — available=True
+    assert variant.status == "ready"
+    assert variant.available is True
+
+    # alpha output: require_alpha=True, max_colors=None
+    alpha_rule = variant.validation.for_output("alpha")
+    assert alpha_rule.require_alpha is True
+    assert alpha_rule.max_colors is None
+
+    # stage1 output: default rule (require_alpha=False)
+    stage1_rule = variant.validation.for_output("stage1")
+    assert stage1_rule.require_alpha is False
+
+    # meta: output_layout 확인
+    ol = variant.meta.output_layout
+    assert ol.kind == "single"
+    assert ol.alpha is True
+    assert ol.per_cell_size == (256, 256)
+
+    # meta: not_for 에 pose_grid 포함
+    assert any("pose_grid" in nf for nf in variant.meta.not_for)
+
+    # meta: intent 에 character sprite 언급
+    assert "character sprite" in variant.meta.intent.lower()
+
+    # defaults: 256×256 캔버스
+    assert variant.defaults.get("width") == 256
+    assert variant.defaults.get("height") == 256
