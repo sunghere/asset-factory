@@ -108,8 +108,17 @@ test('flow 3 — archive → purge dry-run → confirm → DB 부재', async ({ 
   await archivedRow.waitFor();
 
   // ⋯ → Purge…
+  // 메뉴는 ProjectRow.jsx:418~ 의 position: absolute + z-index: 10 으로
+  // 행 아래로 펼쳐진다. 다음 listitem 이 그 자리를 덮어 pointer-events
+  // 가로채는 케이스 + onMouseLeave 로 메뉴가 자동 닫히는 케이스 둘 다
+  // 회피: (1) row 를 viewport 안으로 끌어와 다음 행에 가리지 않게,
+  // (2) Purge 버튼을 archivedRow 컨테이너 내부에서만 찾아 다른 행의
+  // 동명 버튼과 분리, (3) 메뉴가 열리고 Purge 가 visible 할 때까지 대기.
+  await archivedRow.scrollIntoViewIfNeeded();
   await archivedRow.getByRole('button', { name: 'actions' }).click();
-  await page.getByRole('button', { name: /Purge/ }).click();
+  const purgeBtn = archivedRow.getByRole('button', { name: /Purge/ });
+  await expect(purgeBtn).toBeVisible();
+  await purgeBtn.click();
 
   // 모달 — slug 타이핑 후 destructive 버튼 enable.
   const confirmInput = page.locator('input[placeholder="' + slug + '"]');
