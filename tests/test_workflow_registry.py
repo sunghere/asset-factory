@@ -510,6 +510,39 @@ def test_real_registry_loads(tmp_path: Path) -> None:
     assert sprite_primary.name == "pixel_alpha"
 
 
+def test_sprite_single_layout_variants_json_matches_meta_base_positive() -> None:
+    """JSON 의 CLIPTextEncode "Positive Prompt" 노드 텍스트가 meta.yaml 의
+    `prompt_template.base_positive` 와 *정확히 일치* 해야 — patcher substring
+    매칭이 robust 해야 + patcher 실패 시 fail-safe 가 사고 재현 안 함 (Copilot
+    PR #57 review #3178493980/#3178493988).
+
+    JSON 에 example subject 가 박히면 (예: "1girl, ...", "(single iron sword:
+    1.4), ...") drift 발생 → patcher 동작 변동성 + fail-safe 위험. 본 테스트
+    가 향후 drift 차단.
+    """
+    import re
+    repo_root = Path(__file__).resolve().parent.parent
+    registry_root = repo_root / "workflows"
+    if not (registry_root / "registry.yml").exists():
+        pytest.skip("workflows/registry.yml 미배포")
+    reg = WorkflowRegistry(root=registry_root)
+    sprite = reg.category("sprite")
+
+    def _norm(s: str) -> str:
+        return re.sub(r"\s+", " ", s).strip()
+
+    for variant_name in ("pixel_item", "single_pose"):
+        variant = sprite.variants[variant_name]
+        api = variant.load_api_json()
+        # node "5" 가 Positive Prompt — 두 변형 동일 ID (V36/V38 베이스 컨벤션).
+        json_positive = api["5"]["inputs"]["text"]
+        meta_positive = variant.meta.prompt_template.base_positive.strip()
+        assert _norm(json_positive) == _norm(meta_positive), (
+            f"sprite/{variant_name} JSON positive 와 meta base_positive drift — "
+            f"json[:80]={json_positive[:80]!r}, meta[:80]={meta_positive[:80]!r}"
+        )
+
+
 def test_sprite_single_layout_variants_loaded(tmp_path: Path) -> None:
     """GGU-663 회고 후속 — ``sprite/pixel_item`` + ``sprite/single_pose`` 신규 변형
     이 실 매니페스트에서 available + 메타 + 출력 라벨까지 정합한지 검증.
