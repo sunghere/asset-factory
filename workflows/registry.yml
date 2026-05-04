@@ -298,7 +298,11 @@ categories:
             pixel_alpha: { max_colors: 128, require_alpha: true }
         defaults:
           steps: 30
-          cfg: 6.5
+          # cfg: 7.5 — V36 stage1 의 6.5 보다 prompt 충실도 강화 (검증 4-7회차).
+          # sd_backend.pick(task.cfg, wf_params.cfg, defaults.cfg) 가 KSampler 에
+          # patch 하므로 본 값이 *runtime 의 source of truth*. JSON KSampler 의
+          # 7.5 와 일치 필수 — Copilot review 지적 (PR #57 review comment 3178493960).
+          cfg: 7.5
           sampler: dpmpp_2m
           scheduler: karras
           width: 1024
