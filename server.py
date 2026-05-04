@@ -1318,18 +1318,31 @@ async def root() -> RedirectResponse:
 
 
 # CodeQL: URL redirection from remote source (py/url-redirection).
-# ``batch_id`` 는 사용자 입력 쿼리이므로 그대로 redirect URL 에 끼우면
-# open redirect 가 된다. batch_id 가 우리 ID 포맷(영문/숫자/-/_ 1–64자)을
-#만족할 때만 deep-link 하고, 아니면 안전 기본 경로로 떨어뜨린다.
+# ``batch_id`` / ``run`` 은 사용자 입력 쿼리이므로 그대로 redirect URL 에
+# 끼우면 open redirect 가 된다. ID 포맷(영문/숫자/-/_ 1–64자) 을 만족할
+# 때만 deep-link 하고, 아니면 안전 기본 경로로 떨어뜨린다.
 _SAFE_BATCH_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+# job_id 는 uuid4 hex (36자) — 같은 화이트리스트 정규식으로 충분.
+_SAFE_JOB_ID = _SAFE_BATCH_ID
 
 
 @app.get("/cherry-pick")
-async def cherry_pick_redirect(batch_id: str | None = Query(default=None)) -> RedirectResponse:
-    """옛 ``/cherry-pick`` 북마크 호환.
+async def cherry_pick_redirect(
+    batch_id: str | None = Query(default=None),
+    run: str | None = Query(default=None),
+) -> RedirectResponse:
+    """옛 ``/cherry-pick`` 북마크 호환 + 외부 에이전트 친화 진입점.
 
     - ``/cherry-pick?batch_id=<safe_id>`` → ``/app/cherry-pick/<safe_id>``
-    - ``/cherry-pick`` · 잘못된 batch_id  → ``/app/queue``
+    - ``/cherry-pick?run=<job_id>``       → job 의 batch_id 로 룩업 후
+      ``/app/cherry-pick/<batch_id>``. job 이 없거나 batch 가 안 붙은
+      경우 ``/app/queue`` 로 fallback.
+    - ``/cherry-pick`` · 잘못된 ID       → ``/app/queue``
+
+    ``?run=`` 은 ``POST /api/workflows/generate`` 응답의 ``job_id`` 를
+    그대로 받아 cherry-pick UI 로 redirect 하기 위한 편의 endpoint.
+    외부 에이전트 (Asset Design Relay 등) 가 ``cherry_pick_url`` 필드
+    값을 그대로 사용자에게 노출할 수 있게 한다.
 
     구 HTML/JS (``static/index.html`` · ``static/cherry-pick.html`` · ``static/app.js`` ·
     ``static/style.css``) 는 2026-04-20 삭제. 회귀 시 git 히스토리에서 복원.
@@ -1337,6 +1350,15 @@ async def cherry_pick_redirect(batch_id: str | None = Query(default=None)) -> Re
     if batch_id and _SAFE_BATCH_ID.fullmatch(batch_id):
         safe_batch_id = quote(batch_id, safe="")
         return RedirectResponse(url=f"/app/cherry-pick/{safe_batch_id}", status_code=302)
+    if run and _SAFE_JOB_ID.fullmatch(run):
+        # job_id → batch_id 룩업. 한 job 의 모든 task 가 같은 batch_id 를
+        # 가지므로 첫 task 의 batch_id 면 충분.
+        resolved = await db.get_batch_id_for_job(run)
+        if resolved and _SAFE_BATCH_ID.fullmatch(resolved):
+            safe_batch_id = quote(resolved, safe="")
+            return RedirectResponse(
+                url=f"/app/cherry-pick/{safe_batch_id}", status_code=302
+            )
     return RedirectResponse(url="/app/queue", status_code=302)
 
 
@@ -2275,6 +2297,13 @@ async def workflows_generate(request: WorkflowGenerateRequest) -> dict[str, Any]
         ),
         "approval_mode": request.approval_mode,
         "prompt_resolution": resolution.to_dict(),
+        # 외부 에이전트가 cherry-pick UI 로 사용자를 보낼 때 SSOT.
+        # manual 모드만 의미 있음 — bypass 는 사람 승인 우회라 cherry-pick UI 에 안 뜸.
+        "cherry_pick_url": (
+            f"/app/cherry-pick/{batch_id}"
+            if request.approval_mode == "manual"
+            else None
+        ),
     }
 
 

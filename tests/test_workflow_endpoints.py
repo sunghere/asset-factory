@@ -311,6 +311,13 @@ def test_generate_endpoint_enqueues_single_task(isolated) -> None:  # noqa: ANN0
     # §1.B: 응답에 prompt_resolution 포함
     assert body["prompt_resolution"]["mode"] == "legacy"
     assert body["prompt_resolution"]["final_positive"] == "1girl, silver hair"
+    # cherry-pick URL 회귀 가드 — 외부 에이전트 (Asset Design Relay) 가
+    # 사용자에게 노출하는 SSOT. manual 모드(default) 는 batch_id 기반
+    # deep-link, bypass 모드는 None. 빠지면 에이전트가 잘못된 URL 을
+    # 합성하던 옛 사고가 재발한다.
+    assert body["batch_id"].startswith("btc_")
+    assert body["cherry_pick_url"] == f"/app/cherry-pick/{body['batch_id']}"
+    assert body["approval_mode"] == "manual"
 
     # DB 검증 — task 1개 enqueue, backend=comfyui, workflow_* 채워짐
     rows = asyncio.run(_fetch_tasks(isolated, job_id))
@@ -734,8 +741,12 @@ def test_generate_bypass_mode_persists_flag(isolated) -> None:  # noqa: ANN001
             "approval_mode": "bypass",
         })
     assert r.status_code == 200, r.text
-    assert r.json()["approval_mode"] == "bypass"
-    rows = asyncio.run(_fetch_tasks(isolated, r.json()["job_id"]))
+    body = r.json()
+    assert body["approval_mode"] == "bypass"
+    # bypass 는 cherry-pick UI 에 안 뜨므로 URL 도 None — 에이전트가
+    # 사람 승인 무의미한 자산에 대해 잘못된 링크를 노출하지 않게.
+    assert body["cherry_pick_url"] is None
+    rows = asyncio.run(_fetch_tasks(isolated, body["job_id"]))
     assert rows[0]["approval_mode"] == "bypass"
 
 
