@@ -411,3 +411,47 @@ def test_ggu663_warnings_surfaced_for_misrouted_grid_variants() -> None:
         assert warnings, (
             "pixel_alpha 가 단일 의뢰 결과에 포함됐으면 not_for_warnings 가 노출돼야 함"
         )
+
+
+def test_ggu663_english_character_query_implicit_single_blocks_pixel_alpha() -> None:
+    """GGU-663 의 *캐릭터 버전* 사고 가드 — 영문 *implicit* 단일 캐릭터 query
+    (1×3 시그널 없음) 에서 ``sprite/pixel_alpha`` (1×3 강제) 가 top-1 이 아니어야 함.
+
+    P0 #1 권장 (sub-agent 운영 리뷰) — 한국어만 robust 하던 이전 룰이 영문 query
+    `1girl pixel character alpha transparent` 에서 pixel_alpha 0.85 top-1 을 잡아
+    캐릭터 버전 사고 가능. `_SINGLE_INTENT_TOKENS` 에 영문 캐릭터 시그널 추가 +
+    *implicit* 단일 의뢰 (사용자가 1x3/turnaround/sheet 명시 안함) 에 강한
+    페널티 -0.5 로 차단.
+    """
+    reg = _real_registry()
+    if reg is None:
+        pytest.skip("workflows/registry.yml 미배포")
+    cands = recommend(
+        reg, query="1girl pixel character alpha transparent", top=5,
+    )
+    assert cands, "recommend 가 빈 결과"
+    assert cands[0].variant != "sprite/pixel_alpha", (
+        f"영문 implicit 캐릭터 query 에서 pixel_alpha 가 top-1 이면 GGU-663 캐릭터 "
+        f"버전 사고 재발: 실제 top-3 = {[c.variant for c in cands[:3]]}"
+    )
+
+
+def test_ggu663_english_explicit_1x3_sheet_keeps_pixel_alpha_top() -> None:
+    """*명시적* 1×3 시트 의뢰는 사용자 의도 존중 — `pixel_alpha` 가 top-1 그대로.
+
+    `_EXPLICIT_GRID_TOKENS` (1x3 / turnaround / sheet / 시트 / 다방향 ...) 가
+    query 에 있으면 multi-view-grid 페널티가 -0.5 → -0.2 로 약화. 사용자가 *진짜*
+    1×3 시트 의뢰면 1×3 강제 변형이 top 으로 와야 함 (false negative 차단).
+    """
+    reg = _real_registry()
+    if reg is None:
+        pytest.skip("workflows/registry.yml 미배포")
+    cands = recommend(
+        reg, query="1girl pixel sprite sheet 1x3 grid character turnaround", top=5,
+    )
+    assert cands, "recommend 가 빈 결과"
+    top_variants = [c.variant for c in cands[:3]]
+    assert "sprite/pixel_alpha" in top_variants, (
+        f"명시적 1×3 시트 의뢰에서 pixel_alpha 가 top-3 안에 있어야 — implicit 페널티 "
+        f"오발동: 실제 top-3 = {top_variants}"
+    )

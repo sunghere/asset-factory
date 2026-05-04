@@ -49,7 +49,7 @@
   "5": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "pixel art, single object, white background, centered, sharp pixel edges, limited palette, no scenery, no character, masterpiece, best quality, very aesthetic,\n\nsmall berry bush, red and blue berries, lush green leaves, fantasy farm pixel art",
+      "text": "pixel art, (isolated single object:1.4), (only one:1.3), alone on plain white background, centered, simple shape, empty surroundings, white empty space around, sharp pixel edges, limited palette, no scenery, no environment, no character, no people, no other objects, masterpiece, best quality, very aesthetic,\n\n(single iron sword:1.4), one fantasy sword, alone on white, no shield, rpg pixel art game item",
       "clip": [
         "4",
         1
@@ -62,7 +62,7 @@
   "6": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "(worst quality, low quality:1.4), blurry, jpeg artifacts, deformed, watermark, text, signature, photorealistic, 3d, realistic, photo, smooth shading, anti-aliasing, gradient background, complex background, 1girl, 1boy, person, character, multiple poses, 1x3 grid, character sheet, multiple objects, scenery",
+      "text": "(worst quality, low quality:1.4), blurry, jpeg artifacts, deformed, watermark, text, signature, photorealistic, 3d, realistic, photo, smooth shading, anti-aliasing, gradient background, complex background, 1girl, 1boy, person, character, multiple poses, 1x3 grid, 3x3 grid, character sheet, (multiple objects:1.6), (multiple items:1.6), (group of:1.6), (pile of:1.6), (still life:1.4), (tile pattern:1.6), (wallpaper:1.6), (apple tree:1.4), (orchard:1.4), plants around, multiple bushes, (multiple coins:1.5), (coin pile:1.5), scenery, landscape, environment, forest, farm, garden, field",
       "clip": [
         "4",
         1

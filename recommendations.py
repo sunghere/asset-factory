@@ -46,6 +46,14 @@ _VARIANT_REF_RE = re.compile(
 # 단일 의뢰 키워드 풀 — query 에 이 토큰이 있으면 *단일 오브젝트/캐릭터* 의뢰로 추정.
 # GGU-663 회고 (DocGGumi crop_berry) — 단일 픽셀 오브젝트 의뢰가 1×3 sprite 시트
 # 변형으로 잘못 라우팅된 사고. 단일 의뢰 + multi-view grid 변형 조합에 페널티.
+#
+# 영문 캐릭터 시그널 (`1girl`/`1boy`/`character`/`girl`/`boy`/`npc`) 도 포함 —
+# *영문 캐릭터 의뢰* 가 1×3 강제 변형 (pixel_alpha 등) 으로 라우팅되는 사고
+# (GGU-663 의 *캐릭터* 버전) 차단. 단일 캐릭터 변형 (single_pose) 의 self-intent
+# 토큰 (use_cases/tags 의 'character' / 'single-character' / '단일-캐릭터') 이
+# not_for 매칭 차감으로 자기 자신은 보호받음 — single_pose 의 grid tag 는
+# `1x1-cell` 뿐 (`1x3-grid` 등 multi-view tag 없음) 이라 single+grid 페널티
+# 미발동도 검증.
 _SINGLE_INTENT_TOKENS: frozenset[str] = frozenset({
     # 영문 — 단일 의도
     "single", "1x1", "one", "standalone", "lone",
@@ -55,15 +63,29 @@ _SINGLE_INTENT_TOKENS: frozenset[str] = frozenset({
     "berry", "berries", "wheat", "bush", "potion", "coin", "coins",
     "barrel", "chest", "flower", "fruit", "fruits", "vegetable",
     "mushroom", "gem", "gems", "tile", "tiles", "tool", "tools",
+    "sword", "shield", "armor", "key", "bottle", "ring", "scroll",
+    # 영문 — 캐릭터 시그널 (GGU-663 의 캐릭터 버전 사고 차단)
+    "1girl", "1boy", "character", "girl", "boy", "npc",
     # 한글
     "단일", "오브젝트", "아이템", "작물", "소품", "식물", "음식",
-    "베리", "도구",
+    "베리", "도구", "캐릭터",
 })
 
 # multi-view / 1×3 grid 강제 변형의 시그니처 태그. 변형 메타의 tags 와 교집합 검사.
 _MULTI_VIEW_GRID_TAGS: frozenset[str] = frozenset({
     "1x3-grid", "pose-sheet", "pose-grid", "character-sheet",
     "turnaround", "multi-view", "sprite-sheet",
+})
+
+# 명시적 multi-view 시그널 — query 에 *사용자가 1×3 시트를 명시적으로 의뢰* 한
+# 표현. 있으면 multi-view-grid 변형 페널티 약화 (사용자 의도 존중), 없으면
+# 강한 페널티 (암묵적 단일 의뢰로 1×3 변형 차단).
+_EXPLICIT_GRID_TOKENS: frozenset[str] = frozenset({
+    "1x3", "1x4", "3x3", "2x2", "4x4",
+    "turnaround", "multiview", "multi",
+    "sheet", "atlas", "row",
+    "three", "four", "nine",
+    "시트", "다중", "다방향",
 })
 
 
@@ -179,14 +201,22 @@ def _score_one(
     #    여전히 top hit 가능 → -0.2 추가로 *경계선* 변형이 위로 안 올라옴.
     if not_for_hits:
         score -= 0.2
-    # 2) 단일 의뢰 키워드 + multi-view grid 변형 → -0.3. query 에 단일/object/
-    #    crop/item/소품 등이 있는데 변형 tags 가 1×3-grid/sprite-sheet/turnaround
-    #    이면 단일 오브젝트 의뢰가 캐릭터 시트로 라우팅되는 케이스. tags 매칭이
-    #    +0.1 줄 수 있어 (예: "sprite" 토큰이 sprite-sheet tag 매칭) 그걸 상쇄.
+    # 2) 단일 의뢰 키워드 + multi-view grid 변형 → 페널티. query 에 단일/object/
+    #    crop/item/소품/1girl/character 등이 있는데 변형 tags 가 1×3-grid/sprite-
+    #    sheet/turnaround 이면 단일 의뢰가 1×3 시트로 라우팅되는 케이스.
+    #
+    #    *명시적 1×3 시그널* (1x3 / turnaround / sheet / 시트 등) 이 query 에
+    #    *함께* 있으면 사용자 의도가 *진짜 1×3 의뢰* 라고 해석 → 약한 페널티.
+    #    없으면 *암묵적 단일 의뢰* → 강한 페널티 (GGU-663 의 캐릭터 버전 사고
+    #    차단 — `1girl pixel character alpha` 같은 query 에서 pixel_alpha 같은
+    #    1×3 강제 변형이 top-1 이 안 되도록).
     if q_tokens & _SINGLE_INTENT_TOKENS:
         var_tag_set = {t.lower() for t in meta.tags}
         if var_tag_set & _MULTI_VIEW_GRID_TAGS:
-            score -= 0.3
+            if q_tokens & _EXPLICIT_GRID_TOKENS:
+                score -= 0.2  # 명시적 1×3 의뢰 — 사용자 의도 존중
+            else:
+                score -= 0.5  # 암묵적 단일 의뢰 — 강한 차단
 
     score = max(0.0, min(1.0, score))
     return score, tuple(use_cases_hit), tuple(tags_hit), tuple(not_for_hits)
