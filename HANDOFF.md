@@ -33,7 +33,7 @@ LLM ← GET /api/jobs/{id}/status (polling, 토큰 ≈ 0)
 |------|-----|
 | 장비 | Mac mini (16GB RAM, Apple Silicon) |
 | OS | macOS |
-| LAN IP | `192.168.50.95` |
+| LAN IP | DHCP 할당 — 가변. `ipconfig getifaddr en0` 로 즉시 확인. 영구 고정은 Tailscale (`100.72.190.122`) 또는 공유기 DHCP 예약 |
 | Python | `/opt/homebrew/bin/python3.11` (homebrew) |
 
 ### Stable Diffusion 서버
