@@ -222,13 +222,21 @@ except OSError:
 
 | 항목 | 값 |
 |--|--|
-| 본 서버 | `./run-dev.sh start` (포트 8000, .env 의 ComfyUI 호스트 사용) |
+| **운영 메인** | `./run-dev.sh start` (default `0.0.0.0:47823`, LAN-facing). `af` CLI default 도 동일 — 멍멍 / 에이전트 / Paperclip 의 1차 호출 대상. |
+| **테스트 / 단발 실험** | `AF_HOST=127.0.0.1 AF_PORT=8000 ./run-dev.sh start` 명시 override. `ASSET_FACTORY_DATA_DIR` 도 같이 분리해 운영 DB / 큐 와 격리. |
 | 모킹 UI | `./run-mock-ui.sh` (UI-only 데모 환경) |
 | Python | `.venv/bin/python` (3.11 로컬 / CI 는 3.11+3.12 동시 매트릭스) |
 | Lint | `ruff check .` |
 | Test | `pytest --ignore=tests/test_generator_comfyui.py -q` |
 | 1차 백엔드 | ComfyUI (`192.168.50.225:8188`) — `CLAUDE.md` §백엔드 데이터 소스 |
 | Deprecated | A1111 backend (v0.4.0 메이저에서 제거) |
+
+**포트 분리 사고 회고** (2026-05-04): `af` CLI 의 `AF_HOST` default 가 `:8000`
+(dev 시절 화석) 이었고 `run-dev.sh` 도 default `:8000` 이라, 멍멍이 LAN-facing
+운영 서버를 `0.0.0.0:47823` 로 따로 띄워둔 상태에서 에이전트가 default 호출하면
+*테스트 인스턴스* 로 가는 사고. 운영 / 테스트를 코드 default 부터 분리 (운영 47823
+/ 테스트 8000). 후속: `sincerity-skills` PR #21 + 본 repo PR (run-dev.sh default
++ status meta 캐시 + 본 §9 갱신).
 
 ---
 
