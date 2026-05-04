@@ -21,8 +21,13 @@ import { expect, test } from '@playwright/test';
 const FAKE_CATALOG = {
   fetched_at: '2026-05-04T16:00:00Z',
   stale: false,
+  // family 값은 backend `lib/comfyui_catalog._infer_family()` 의 emit 과 정합 —
+  // 'pony' (이름 contains 'pony') / 'sdxl' (contains 'xl') / 'unknown' (그 외).
+  // hyphoria_v002 는 두 패턴 모두 미매칭 → 'unknown'. pixelArtDiffusionXL 은 'sdxl'.
+  // (Copilot review #3180263856 — 임의 값 'illustrious' 가 backend 에서 절대 emit
+  // 안 되는 drift 였음.)
   checkpoints: [
-    { id: 'hyphoria_v002.safetensors', name: 'hyphoria_v002.safetensors', family: 'illustrious', used_by_workflows: ['sprite:single_pose'] },
+    { id: 'hyphoria_v002.safetensors', name: 'hyphoria_v002.safetensors', family: 'unknown', used_by_workflows: ['sprite:single_pose'] },
     { id: 'pixelArtDiffusionXL_spriteShaper.safetensors', name: 'pixelArtDiffusionXL_spriteShaper.safetensors', family: 'sdxl', used_by_workflows: ['sprite:pixel_item'] },
   ],
   loras: [
