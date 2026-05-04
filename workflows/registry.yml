@@ -333,6 +333,29 @@ categories:
           controlnet_strength: 0.85
           negative_prompt: ${preset:NEG_PIXEL_SINGLE_POSE}
 
+      # --- character sprite single + alpha (GGU-759) -------------------------
+      # 캐릭터 sprite calibration 전용 — `single_pose` 와 구분: 256×256 정사각
+      # 캔버스, anchor lock 규격 (validator.validate_anchor_lock), no controlnet.
+      # GGU-758/759 anchor lock 표준 라인.
+      character_single_alpha:
+        description: "캐릭터 단일 포즈 256×256 + 투명배경 — character sprite calibration 전용 ⭐"
+        status: needs_api_conversion
+        outputs:
+          - { node_title: "Save Stage1", label: stage1 }
+          - { node_title: "Save Alpha",  label: alpha, primary: true }
+        validation:
+          default: { max_colors: null, require_alpha: false }
+          outputs:
+            alpha: { max_colors: null, require_alpha: true }
+        defaults:
+          steps: 30
+          cfg: 6.5
+          sampler: dpmpp_2m
+          scheduler: karras
+          width: 256
+          height: 256
+          negative_prompt: ${preset:NEG_PIXEL_SPRITE}
+
       # --- 부속 도구 ----------------------------------------------------------
       pose_extract:
         description: "기존 이미지에서 OpenPose stick figure 추출 (utility)"
