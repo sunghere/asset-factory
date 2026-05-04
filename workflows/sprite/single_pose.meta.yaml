@@ -97,10 +97,13 @@ prompt_template:
 input_labels:
   pose_image:
     description: |
-      ControlNet 포즈 가이드. 단일 stick figure PNG (640×640). 4종
-      alternatives 가 front/right/back 3방향 + custom placeholder. 등신은 V38
-      default 와 동일 (2.5h mini chibi). 자세를 직접 만들려면 pose_grid_1x1_
-      custom.png 를 사용자가 그려서 ComfyUI input/ 에 배치.
+      ControlNet 포즈 가이드. 단일 stick figure PNG (640×640).
+      **default**: pose_grid_1x1_front.png (정면). swap 가능한 alternatives 3종 —
+      right/back/custom. 즉 *총 4종* 의 stick figure 풀, default 1 + alternatives 3.
+      (sprite/pixel_alpha 와 동일 컨벤션 — alternatives 는 default 를 *제외* 한
+      swap 후보만 listing.)
+      등신은 V38 default 와 동일 (2.5h mini chibi). 자세를 직접 만들려면
+      pose_grid_1x1_custom.png 를 사용자가 그려서 ComfyUI input/ 에 배치.
     alternatives:
       - pose_grid_1x1_right.png    # 우측 옆모습
       - pose_grid_1x1_back.png     # 뒷모습
