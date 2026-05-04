@@ -58,12 +58,26 @@ test.describe('workflow catalog — sprite/* 신규 단일 layout 변형 노출'
         body: JSON.stringify(FAKE_CATALOG),
       });
     });
-    // health 도 mock — Catalog 의 ComfyUI down 배너 회피.
+    // health 도 mock — hooks.jsx 의 전역 오프라인 배너 hook 이 모든 페이지에서
+    // 호출 (Dashboard.jsx 도 사용). real backend 의 응답 shape 와 정합 필수 —
+    // server.py:1457 `comfyui_health()` 의 success payload (Copilot review
+    // #3180263889 — 이전 mock 의 {ok, available, latency_ms} 는 실 endpoint 가
+    // 절대 emit 안 하는 임의 키였음).
     await page.route('**/api/comfyui/health', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ ok: true, available: true, latency_ms: 1 }),
+        body: JSON.stringify({
+          ok: true,
+          host: 'http://127.0.0.1:8188',
+          fetched_at: '2026-05-04T16:00:00+00:00',
+          comfyui_version: '0.19.3',
+          python_version: '3.11.15',
+          device_count: 1,
+          device_names: ['cuda:0 NVIDIA GeForce RTX 4080 SUPER'],
+          queue: { running: 0, pending: 0 },
+          workflows_available: 14,
+        }),
       });
     });
   });
