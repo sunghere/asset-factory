@@ -8,7 +8,7 @@
      asset_count, batch_count, candidate_count, active_task_count,
      last_active_at. server.py:_project_to_response 가 단일 source. */
 
-const { useEffect, useMemo, useState, useCallback } = React;
+const { useEffect, useMemo, useState, useCallback, useRef } = React;
 
 const SLUG_RE = /^[a-z][a-z0-9-]{1,39}$/;
 const RESERVED = new Set(['default', 'system', 'admin', 'api', 'null', 'undefined', '_', '__pycache__']);
@@ -307,6 +307,46 @@ function ProjectRow({ project, onArchive, onUnarchive, onPurge, onRetryPurge }) 
   const purging = project.purge_status === 'purging';
   const hasActive = (project.active_task_count || 0) > 0;
 
+  // 메뉴는 body 로 portal 해서 행 stacking context 밖으로 뺀다.
+  // (회고: PR #65 에서 e2e Playwright 가 'project-row intercepts pointer
+  // events' 로 timeout 났음 — 이 portal 패턴이 그 root cause 해결.)
+  // actions 버튼의 viewport 좌표를 측정해 menu 의 fixed 위치를 계산.
+  const actionsBtnRef = useRef(null);
+  const menuRef = useRef(null);
+  const [menuPos, setMenuPos] = useState(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    function recompute() {
+      const btn = actionsBtnRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      // 메뉴 너비 140 — 버튼 우측에 정렬하되, viewport 우측 8px 마진.
+      const menuWidth = 140;
+      const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+      setMenuPos({ top: rect.bottom + 4, left });
+    }
+    recompute();
+    function onDocClick(e) {
+      const m = menuRef.current;
+      const b = actionsBtnRef.current;
+      if (m && !m.contains(e.target) && b && !b.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    }
+    function onKey(e) { if (e.key === 'Escape') setMenuOpen(false); }
+    window.addEventListener('resize', recompute);
+    window.addEventListener('scroll', recompute, true);
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('resize', recompute);
+      window.removeEventListener('scroll', recompute, true);
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
+
   const railColor = purging
     ? 'var(--accent-warning)'
     : hasActive
@@ -408,27 +448,31 @@ function ProjectRow({ project, onArchive, onUnarchive, onPurge, onRetryPurge }) 
         </span>
         <div style={{ position: 'relative' }}>
           <button
+            ref={actionsBtnRef}
             type="button"
             className="btn ghost"
             onClick={() => setMenuOpen((v) => !v)}
             aria-label="actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
             style={{ padding: '8px 12px', minWidth: 44, minHeight: 44, opacity: menuOpen ? 1 : 0.55 }}
           >⋯</button>
-          {menuOpen && (
+          {menuOpen && menuPos && ReactDOM.createPortal(
             <div
+              ref={menuRef}
               role="menu"
               style={{
-                position: 'absolute',
-                right: 0,
-                top: '100%',
+                position: 'fixed',
+                top: menuPos.top,
+                left: menuPos.left,
                 background: 'var(--bg-elev-2)',
                 border: '1px solid var(--border-subtle)',
                 borderRadius: 6,
                 padding: 4,
-                zIndex: 10,
+                zIndex: 1000,
                 minWidth: 140,
+                boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
               }}
-              onMouseLeave={() => setMenuOpen(false)}
             >
               {!archived && !purging && (
                 <button
@@ -462,7 +506,8 @@ function ProjectRow({ project, onArchive, onUnarchive, onPurge, onRetryPurge }) 
                   style={{ width: '100%', justifyContent: 'flex-start' }}
                 >Retry purge</button>
               )}
-            </div>
+            </div>,
+            document.body
           )}
         </div>
       </div>
