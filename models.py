@@ -1117,6 +1117,25 @@ class Database:
                 return None
             return JobRecord(**dict(row))
 
+    async def get_batch_id_for_job(self, job_id: str) -> str | None:
+        """job_id 의 첫 generation_task 에서 batch_id 를 찾아 반환.
+
+        모든 task 가 같은 batch_id 를 공유하므로 첫 row 면 충분.
+        ``/cherry-pick?run=<job_id>`` redirect endpoint 가 사용한다.
+        job 이 없거나 task 가 없거나 batch_id 가 NULL 이면 None.
+        """
+        async with aiosqlite.connect(self.db_path) as conn:
+            cursor = await conn.execute(
+                "SELECT batch_id FROM generation_tasks "
+                "WHERE job_id=? AND batch_id IS NOT NULL LIMIT 1",
+                (job_id,),
+            )
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            value = row[0]
+            return value if isinstance(value, str) and value else None
+
     async def get_first_task_prompt_resolution(
         self, job_id: str
     ) -> dict[str, Any] | None:
