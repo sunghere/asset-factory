@@ -232,9 +232,9 @@ def test_character_single_alpha_variant_exists_in_real_registry() -> None:
 
     variant = reg.variant("sprite", "character_single_alpha")
 
-    # status: needs_api_conversion (workflow JSON 미납품) — available=False
-    assert variant.status == "needs_api_conversion"
-    assert variant.available is False
+    # status: ready (GGU-760 workflow JSON 납품 완료) — available=True
+    assert variant.status == "ready"
+    assert variant.available is True
 
     # alpha output: require_alpha=True, max_colors=None
     alpha_rule = variant.validation.for_output("alpha")

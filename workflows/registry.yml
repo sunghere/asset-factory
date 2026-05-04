@@ -339,7 +339,8 @@ categories:
       # GGU-758/759 anchor lock 표준 라인.
       character_single_alpha:
         description: "캐릭터 단일 포즈 256×256 + 투명배경 — character sprite calibration 전용 ⭐"
-        status: needs_api_conversion
+        file: sprite/Sprite_Illustrious_CharacterSingle_Alpha_V39_api_single_alpha.json
+        status: ready
         outputs:
           - { node_title: "Save Stage1", label: stage1 }
           - { node_title: "Save Alpha",  label: alpha, primary: true }
