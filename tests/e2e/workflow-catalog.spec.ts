@@ -71,13 +71,22 @@ test.describe('workflow catalog — sprite/* 신규 단일 layout 변형 노출'
     const workflowsHeader = page.getByRole('heading', { name: /워크플로우/ }).first();
     await expect(workflowsHeader).toBeVisible({ timeout: 10000 });
 
-    // 워크플로우 섹션 안의 카드 — id 가 "sprite:pixel_item" / "sprite:single_pose"
-    // 인 것을 찾기. CatalogCard 의 primaryName 이 label 또는 id (workflow row 는
-    // label) — label 본문에서 신규 변형의 식별 키워드 검증.
-    await expect(page.getByText('단일 픽셀 오브젝트 + 알파', { exact: false })).toBeVisible();
-    await expect(page.getByText('캐릭터 1장 + 알파', { exact: false })).toBeVisible();
+    // CatalogCard 가 workflow row 의 경우 label 을 primaryName + 별도 label 줄
+    // 두 군데 렌더 (Catalog.jsx:271/275) → strict mode 위반 회피 위해
+    // *카드 컨테이너* (.catalog-card) 단위로 hasText filter + 정확히 1개 카드
+    // 보임으로 검증. 1개 카드 안에 같은 텍스트가 2번 있어도 toHaveCount(1) 은
+    // *카드 갯수* 만 셈.
+    const cards = page.locator('.catalog-card');
+    await expect(
+      cards.filter({ hasText: '단일 픽셀 오브젝트 + 알파' }),
+    ).toHaveCount(1);
+    await expect(
+      cards.filter({ hasText: '캐릭터 1장 + 알파' }),
+    ).toHaveCount(1);
     // 기존 변형도 여전히 노출 (회귀 가드).
-    await expect(page.getByText('픽셀 그리드 + 투명배경', { exact: false })).toBeVisible();
+    await expect(
+      cards.filter({ hasText: '픽셀 그리드 + 투명배경' }),
+    ).toHaveCount(1);
   });
 
   test('flow 2 — /app/manual 에서 workflow_category=sprite 선택 시 variant select 에 pixel_item + single_pose 옵션', async ({ page }) => {
